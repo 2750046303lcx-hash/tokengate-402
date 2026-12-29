@@ -1,0 +1,14 @@
+node_modules/
+.wrangler/
+dist/
+.dev.vars*
+.env*
+*.log
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.local
+.vscode/
+.idea/
