@@ -3,10 +3,14 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "tokengate-402": "mcp/server.mjs"
+  },
   "engines": {
     "node": ">=22"
   },
   "scripts": {
+    "mcp": "node mcp/server.mjs",
     "dev": "wrangler dev --ip 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test --test-name-pattern=mock test/risk.test.ts && tsx --test test/payment.test.ts",
@@ -16,11 +20,13 @@
     "deploy": "wrangler deploy"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "@x402/core": "2.35.0",
     "@x402/evm": "2.35.0",
     "@x402/extensions": "2.35.0",
     "hono": "^4.10.0",
-    "viem": "^2.40.0"
+    "viem": "^2.40.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
