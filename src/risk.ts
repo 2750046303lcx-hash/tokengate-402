@@ -1,5 +1,8 @@
+import { readJson, withDeadline } from "./http";
+
 const BASE_CHAIN_ID = 8453;
 const SOURCE_TIMEOUT_MS = 5_000;
+const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 const CAUTION_SCORE = 25;
 const DANGER_SCORE = 70;
 
@@ -17,6 +20,15 @@ export interface RiskResult {
     goplus: SourceStatus;
     honeypot_is: SourceStatus;
     dexscreener: SourceStatus;
+  };
+}
+
+export function flagUnknownContract(report: RiskResult): RiskResult {
+  return {
+    ...report,
+    verdict: report.verdict === "SAFE" ? "CAUTION" : report.verdict,
+    risk_score: Math.max(report.risk_score, CAUTION_SCORE),
+    red_flags: [...report.red_flags, "BASE_CONTRACT_LOOKUP_UNAVAILABLE"],
   };
 }
 
@@ -102,15 +114,16 @@ function parseHoneypot(payload: unknown, address: string): SourceResult<TradingS
 
   const result = objectValue(response.honeypotResult)?.isHoneypot;
   const honeypot = typeof result === "boolean" ? result : null;
-  const simulation = response.simulationSuccess === false ? null : objectValue(response.simulationResult);
+  const simulation = response.simulationSuccess === true ? objectValue(response.simulationResult) : null;
   const buyTax = numericValue(simulation?.buyTax, 100);
   const sellTax = numericValue(simulation?.sellTax, 100);
   const riskLevel = numericValue(objectValue(response.summary)?.riskLevel, 100);
   if (honeypot === null && buyTax === null && sellTax === null && riskLevel === null) {
     return { status: "no_data", data: null };
   }
+  const identified = typeof reportedAddress === "string" && reportedChain != null;
   return {
-    status: honeypot === null || buyTax === null || sellTax === null ? "partial" : "ok",
+    status: !identified || honeypot === null || buyTax === null || sellTax === null ? "partial" : "ok",
     data: { honeypot, buyTax, sellTax, riskLevel },
   };
 }
@@ -127,7 +140,8 @@ function parseDexScreener(payload: unknown, address: string): SourceResult<numbe
     if (!pool || pool.chainId !== "base") continue;
     const base = objectValue(pool.baseToken)?.address;
     const quote = objectValue(pool.quoteToken)?.address;
-    if (String(base).toLowerCase() !== address && String(quote).toLowerCase() !== address) continue;
+    if (!(typeof base === "string" && base.toLowerCase() === address)
+        && !(typeof quote === "string" && quote.toLowerCase() === address)) continue;
 
     if (typeof pool.pairAddress !== "string" || !pool.pairAddress) {
       unidentifiedPool = true;
@@ -158,14 +172,17 @@ async function readSource<Data>(
   url: URL,
   parse: (payload: unknown) => SourceResult<Data>,
 ): Promise<SourceResult<Data>> {
-  const signal = AbortSignal.timeout(SOURCE_TIMEOUT_MS);
   try {
-    const response = await fetcher(url, { signal, headers: { Accept: "application/json" } });
-    if (response.status === 404) return { status: "no_data", data: null };
-    if (!response.ok) return { status: "error", data: null };
-    return parse(await response.json());
-  } catch {
-    return { status: signal.aborted ? "timeout" : "error", data: null };
+    return await withDeadline<SourceResult<Data>>(SOURCE_TIMEOUT_MS, async signal => {
+      const response = await fetcher(url, { signal, headers: { Accept: "application/json" }, redirect: "error" });
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        return { status: response.status === 404 ? "no_data" : "error", data: null };
+      }
+      return parse(await readJson(response, MAX_SOURCE_BYTES, signal));
+    });
+  } catch (error) {
+    return { status: error instanceof Error && error.name === "TimeoutError" ? "timeout" : "error", data: null };
   }
 }
 

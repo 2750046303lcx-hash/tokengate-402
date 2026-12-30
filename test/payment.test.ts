@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import {
@@ -25,8 +26,12 @@ const expectedRequests = ["verify", "settle", "eth_getCode", "goplus", "honeypot
 
 interface UpstreamScenario {
   verify?: object;
+  verifyStatus?: number;
   settlement?: object;
+  settleStatus?: number;
   contractCode?: string;
+  rpcResponse?: () => Response;
+  riskOffline?: boolean;
   beforeVerifyResponse?: () => Promise<void>;
   beforeSettleResponse?: () => Promise<void>;
 }
@@ -47,12 +52,12 @@ function mockUpstreams(context: TestContext, scenario: UpstreamScenario = {}) {
       if (url.pathname === "/verify") {
         calls.push("verify");
         await scenario.beforeVerifyResponse?.();
-        return Response.json(scenario.verify ?? { isValid: true, payer });
+        return Response.json(scenario.verify ?? { isValid: true, payer }, { status: scenario.verifyStatus ?? 200 });
       }
       if (url.pathname === "/settle") {
         calls.push("settle");
         await scenario.beforeSettleResponse?.();
-        return Response.json(scenario.settlement ?? confirmedPayment);
+        return Response.json(scenario.settlement ?? confirmedPayment, { status: scenario.settleStatus ?? 200 });
       }
     }
     if (url.origin === environment.BASE_RPC_URL) {
@@ -60,7 +65,12 @@ function mockUpstreams(context: TestContext, scenario: UpstreamScenario = {}) {
       assert.equal(body.method, "eth_getCode");
       assert.equal(body.params[0].toLowerCase(), asset.toLowerCase());
       calls.push("eth_getCode");
+      if (scenario.rpcResponse) return scenario.rpcResponse();
       return Response.json({ jsonrpc: "2.0", id: body.id, result: scenario.contractCode ?? "0x6000" });
+    }
+    if (scenario.riskOffline) {
+      calls.push(url.hostname);
+      throw new Error("Simulated risk service outage");
     }
     if (url.hostname === "api.gopluslabs.io") {
       calls.push("goplus");
@@ -161,6 +171,7 @@ async function assertNoRiskResult(response: Response, expectedStatus = 402) {
 
 async function assertRiskResult(response: Response) {
   assert.equal(response.status, 200);
+  assert.equal(response.headers.has("PAYMENT-REQUIRED"), false);
   const receipt = response.headers.get("PAYMENT-RESPONSE");
   assert.ok(receipt, "A paid response must carry the x402 settlement receipt header");
   const settled = decodePaymentResponseHeader(receipt);
@@ -187,9 +198,49 @@ test("mock quotes exactly one cent of Base USDC without requesting upstream data
   assert.equal(quote.accepts.length, 1);
   assert.equal(quote.accepts[0].scheme, "exact");
   assert.equal(quote.accepts[0].network, network);
-  assert.equal(quote.accepts[0].asset.toLowerCase(), asset.toLowerCase());
+  assert.equal(quote.accepts[0].asset, asset);
   assert.equal(quote.accepts[0].amount, "10000");
-  assert.equal(quote.accepts[0].payTo.toLowerCase(), payTo.toLowerCase());
+  assert.equal(quote.accepts[0].payTo, payTo);
+  assert.equal(quote.accepts[0].extra.name, "USD Coin");
+  assert.equal(quote.accepts[0].extra.version, "2");
+  const bare = await app.request("/check", {}, environment);
+  assert.equal(bare.status, 402);
+  assert.deepEqual(decodePaymentRequiredHeader(bare.headers.get("PAYMENT-REQUIRED")!).accepts, quote.accepts);
+  assert.deepEqual(calls, []);
+});
+
+test("production bindings target this Worker, recipient, facilitator and Base mainnet", () => {
+  const config = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+  assert.match(config, /^name = "tokengate-402"\s*$/m);
+  assert.equal(config.match(/^PAY_TO_ADDRESS\s*=\s*"([^"]+)"/m)?.[1], payTo);
+  assert.equal(config.match(/^BASE_RPC_URL\s*=\s*"([^"]+)"/m)?.[1], "https://mainnet.base.org");
+  assert.equal(config.match(/^FACILITATOR_URL\s*=\s*"([^"]+)"/m)?.[1], "https://facilitator.payai.network");
+});
+
+test("missing bindings fail health, discovery and checkout without quoting or contacting a service", async context => {
+  const calls = mockUpstreams(context);
+  for (const key of Object.keys(environment)) {
+    const env = { ...environment, [key]: undefined };
+    for (const path of ["/health", "/.well-known/x402.json", "/check"]) {
+      const response = await app.request(path, {}, env);
+      assert.equal(response.status, 503);
+      assert.equal(response.headers.has("PAYMENT-REQUIRED"), false);
+      assert.deepEqual(await response.json(), { error: "payment_configuration_unavailable" });
+    }
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("oversized POST bodies return 413 with or without Content-Length before any payment step", async context => {
+  const calls = mockUpstreams(context);
+  const signature = await mockSignature("POST");
+  for (const hasLength of [true, false]) {
+    const headers = new Headers({ "Content-Type": "application/json", "PAYMENT-SIGNATURE": signature });
+    if (hasLength) headers.set("Content-Length", "4097");
+    const response = await app.request("/check", { method: "POST", headers, body: "a".repeat(4097) }, environment);
+    assert.equal(response.status, 413);
+    assert.deepEqual(await response.json(), { error: "payload_too_large" });
+  }
   assert.deepEqual(calls, []);
 });
 
@@ -219,6 +270,84 @@ test("mock requires a transaction hash even when the facilitator reports success
   const calls = mockUpstreams(context, { settlement: { ...confirmedPayment, transaction: "" } });
   await assertNoRiskResult(await check("GET", await mockSignature("GET")), 503);
   assert.deepEqual(calls, ["verify", "settle"]);
+});
+
+const usedNonce = "invalid_exact_evm_nonce_already_used";
+const uncertainCases: Record<string, UpstreamScenario> = {
+  "used authorization during verification": { verify: { isValid: false, invalidReason: usedNonce } },
+  "duplicate during verification": {
+    verifyStatus: 402, verify: { isValid: false, invalidReason: "duplicate_settlement" },
+  },
+  "used authorization during settlement": {
+    settlement: { success: false, transaction: "", errorReason: usedNonce, network },
+  },
+  "payment still pending": {
+    settlement: { success: false, transaction: "", errorReason: "settlement_pending", network },
+  },
+  "conflict with no reason": { settleStatus: 409, settlement: { success: false } },
+  "failure with a transaction hash": {
+    settleStatus: 402, settlement: { success: false, transaction, errorReason: "invalid_transaction", network },
+  },
+  "upstream outage with a transaction hash": {
+    settleStatus: 503, settlement: { success: false, transaction, network },
+  },
+  "unexpected settlement status": {
+    settlement: { success: false, network, transaction: "", errorReason: "unknown_status" },
+  },
+  "lost response": { beforeSettleResponse: async () => { throw new Error("connection lost"); } },
+  "wrong network": { settlement: { ...confirmedPayment, network: "eip155:84532" } },
+  "wrong amount": { settlement: { ...confirmedPayment, amount: "1" } },
+  "payer mismatch": { settlement: { ...confirmedPayment, payer: payTo } },
+  "inconsistent success": { settlement: { ...confirmedPayment, errorReason: "settlement_pending" } },
+};
+
+for (const [name, scenario] of Object.entries(uncertainCases)) {
+  test(`mock never requests another payment on ${name}`, async context => {
+    const calls = mockUpstreams(context, scenario);
+    const response = await check("GET", await mockSignature("GET"));
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.has("PAYMENT-REQUIRED"), false);
+    assert.deepEqual(await response.json(), { error: "payment_settlement_unconfirmed", retry_payment: false });
+    assert.deepEqual(calls, scenario.verify ? ["verify"] : ["verify", "settle"]);
+    if (scenario.settleStatus === 402 || scenario.settleStatus === 503) {
+      assert.equal(decodePaymentResponseHeader(response.headers.get("PAYMENT-RESPONSE")!).transaction, transaction);
+    }
+  });
+}
+
+test("mock rejects inconsistent verification and never sends the payment to settle", async context => {
+  const calls = mockUpstreams(context, { verify: { isValid: true, payer: payTo } });
+  const response = await check("GET", await mockSignature("GET"));
+  assert.equal(response.headers.has("PAYMENT-REQUIRED"), false);
+  await assertNoRiskResult(response, 503);
+  assert.deepEqual(calls, ["verify"]);
+});
+
+test("mock keeps the receipt and reports incomplete evidence if Base RPC is rate limited", async context => {
+  const calls = mockUpstreams(context, { rpcResponse: () => new Response(null, { status: 429 }) });
+  const response = await check("GET", await mockSignature("GET"));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.has("PAYMENT-REQUIRED"), false);
+  assert.equal(decodePaymentResponseHeader(response.headers.get("PAYMENT-RESPONSE")!).transaction, transaction);
+  const result = await response.json() as Record<string, unknown>;
+  assert.equal(result.verdict, "CAUTION");
+  assert.equal(result.risk_score, 25);
+  assert.deepEqual(result.red_flags, ["BASE_CONTRACT_LOOKUP_UNAVAILABLE"]);
+  assert.equal(result.liquidity_usd, 50_000);
+  assert.deepEqual(calls, expectedRequests);
+});
+
+test("mock retains a paid report during simultaneous RPC and risk API failures", async context => {
+  const calls = mockUpstreams(context, { rpcResponse: () => new Response("not-json"), riskOffline: true });
+  const response = await check("POST", await mockSignature("POST"));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.has("PAYMENT-REQUIRED"), false);
+  assert.equal(decodePaymentResponseHeader(response.headers.get("PAYMENT-RESPONSE")!).success, true);
+  const result = await response.json() as Record<string, unknown>;
+  assert.equal(result.verdict, "CAUTION");
+  assert.equal(result.is_honeypot, null);
+  assert.deepEqual(result.sources_status, { goplus: "error", honeypot_is: "error", dexscreener: "error" });
+  assert.deepEqual(calls, ["verify", "settle", "eth_getCode", "api.gopluslabs.io", "api.honeypot.is", "api.dexscreener.com"]);
 });
 
 test("mock GET waits for verification and settlement before reading Base risk data", { timeout: 5_000 }, async context => {
@@ -258,6 +387,18 @@ test("mock GET waits for verification and settlement before reading Base risk da
 test("mock POST returns Base risk data only after settlement", async context => {
   const calls = mockUpstreams(context);
   await assertRiskResult(await check("POST", await mockSignature("POST")));
+  assert.deepEqual(calls, expectedRequests);
+});
+
+test("mock keeps the confirmed receipt small when the facilitator returns large optional metadata", async context => {
+  const calls = mockUpstreams(context, {
+    settlement: { ...confirmedPayment, amount: "10000", extra: { diagnostic: "x".repeat(150_000) } },
+  });
+  const response = await check("GET", await mockSignature("GET"));
+  const receipt = response.headers.get("PAYMENT-RESPONSE")!;
+  assert.ok(receipt.length < 1024);
+  assert.equal(decodePaymentResponseHeader(receipt).amount, "10000");
+  await assertRiskResult(response);
   assert.deepEqual(calls, expectedRequests);
 });
 

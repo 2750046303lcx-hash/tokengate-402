@@ -66,7 +66,8 @@ async function checkToken({ address }, { mcpReq }) {
     const response = await fetch(url, {
       headers,
       redirect: "error",
-      signal: AbortSignal.any([mcpReq.signal, AbortSignal.timeout(75_000)]),
+      // A signed call may wait for verification, on-chain confirmation and risk sources.
+      signal: AbortSignal.any([mcpReq.signal, AbortSignal.timeout(payment === undefined ? 15_000 : 160_000)]),
     });
     const receiptHeader = response.headers.get("PAYMENT-RESPONSE");
     if (receiptHeader) receipt = decodePaymentResponseHeader(receiptHeader);

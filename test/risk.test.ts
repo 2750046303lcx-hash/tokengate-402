@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { setImmediate, setTimeout } from "node:timers/promises";
 import { test } from "node:test";
+import { readJson } from "../src/http.ts";
 import { checkTokenRisk } from "../src/risk.ts";
 
 const address = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
@@ -104,9 +105,39 @@ test("mock treats a positive honeypot signal as dangerous when the sources disag
   assert.ok(result.red_flags.includes("HONEYPOT_SOURCES_DISAGREE"));
 });
 
+test("mock does not mark an unidentifiable token or malformed pool address as safe", async () => {
+  const result = await checkTokenRisk(address, async input => {
+    switch (sourceUrl(input).hostname) {
+      case "api.gopluslabs.io":
+        return Response.json(goPlusFixture());
+      case "api.honeypot.is":
+        return Response.json({ ...honeypotFixture(), token: {}, chain: {} });
+      default:
+        return Response.json([{ ...poolFixture("pool-a", 25_000), baseToken: { address: [address] } }]);
+    }
+  });
+  assert.equal(result.verdict, "CAUTION");
+  assert.equal(result.liquidity_usd, null);
+  assert.deepEqual(result.sources_status, { goplus: "ok", honeypot_is: "partial", dexscreener: "no_data" });
+});
+
+test("mock bounds upstream JSON by streamed bytes and cancels an oversized body", async () => {
+  let cancelled = false;
+  const response = new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(4));
+      controller.enqueue(new Uint8Array(4));
+    },
+    cancel() { cancelled = true; },
+  }), { headers: { "Content-Length": "2" } });
+  await assert.rejects(readJson(response, 7), /too large/);
+  assert.equal(cancelled, true);
+  assert.deepEqual(await readJson(new Response('{"a":1}'), 7), { a: 1 });
+});
+
 test("mock keeps the other results when one source reaches its five-second timeout", { timeout: 8_000 }, async () => {
   const started = performance.now();
-  const result = await checkTokenRisk(address, async (input, init) => {
+  const request = checkTokenRisk(address, async (input, init) => {
     switch (sourceUrl(input).hostname) {
       case "api.gopluslabs.io":
         return Response.json(goPlusFixture());
@@ -119,6 +150,24 @@ test("mock keeps the other results when one source reaches its five-second timeo
         throw new Error("Unexpected upstream");
     }
   });
+
+  // Some transports deliver headers but never finish reading the body, even after abort.
+  let cancelled = false;
+  const stalledBody = checkTokenRisk(address, async input => {
+    switch (sourceUrl(input).hostname) {
+      case "api.gopluslabs.io":
+        return Response.json(goPlusFixture());
+      case "api.honeypot.is":
+        return Response.json(honeypotFixture(true));
+      default:
+        return new Response(new ReadableStream({ cancel() { cancelled = true; } }));
+    }
+  });
+  const [result, stalled] = await Promise.all([request, stalledBody]);
+  assert.equal(cancelled, true);
+  assert.equal(stalled.verdict, "DANGER");
+  assert.equal(stalled.sources_status.dexscreener, "timeout");
+  assert.equal(stalled.liquidity_usd, null);
 
   assert.ok(performance.now() - started >= 4_900, "The source should get about five seconds to respond");
   assert.equal(result.verdict, "CAUTION");

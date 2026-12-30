@@ -49,6 +49,7 @@ async function testQuote(response, method) {
 }
 
 const quote = await testQuote(await request(`/check?address=${token}`), "GET");
+assert.deepEqual(await testQuote(await request("/check"), "GET"), quote);
 await testQuote(await request("/check", {
   method: "POST",
   headers: { "Content-Type": "application/json" },

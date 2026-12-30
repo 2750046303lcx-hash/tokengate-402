@@ -1,6 +1,32 @@
 # TokenGate-402
 
-AI trading agents can screen Base tokens for rug-pull and honeypot risks at **$0.01 USDC per call via [x402](https://docs.x402.org/introduction)** with **zero API keys**.
+Pre-trade safety check for Base tokens. Aggregates GoPlus + Honeypot.is + DexScreener. $0.01 USDC per call via x402 — no signup, no API keys.
+
+**Cursor / Claude Desktop** · Node.js 22+ · [Setup and Windows config](#connect-an-mcp-client-in-one-minute)
+
+```json
+{
+  "mcpServers": {
+    "tokengate-402": { "command": "npx", "args": [
+      "--yes", "--allow-remote=root", "--ignore-scripts",
+      "https://codeload.github.com/2750046303lcx-hash/tokengate-402/tar.gz/main"
+    ] }
+  }
+}
+```
+
+**Base USDC risk report** · 2026-12-30 07:19:11 UTC · Live data from the local aggregator
+
+```json
+{
+  "verdict": "SAFE", "risk_score": 0, "red_flags": [],
+  "liquidity_usd": 13981413.48, "is_honeypot": false,
+  "buy_tax": 0, "sell_tax": 0,
+  "sources_status": { "goplus": "ok", "honeypot_is": "ok", "dexscreener": "ok" }
+}
+```
+
+Call `check_base_token` for a free quote. A wallet-enabled client must authorize the payment to receive a report. The snapshot above uses the same risk engine with live public sources and required no payment.
 
 **Public endpoint** · `https://tokengate-402.2750046303lcx.workers.dev/check`
 
@@ -26,27 +52,11 @@ Use a deployed Base token contract for `address`. Supply `0x` followed by 40 hex
 
 ## Connect an MCP client in one minute
 
-Install [Node.js](https://nodejs.org/) 22 or newer with npm. The local stdio server uses `npx` to fetch a [pinned GitHub revision](https://github.com/2750046303lcx-hash/tokengate-402/tree/4e81ab57f2c0780ae571df9ed40d42d3ce4d2c69/mcp) on first launch. No clone or API key is required.
+Install [Node.js](https://nodejs.org/) 22 or newer with npm. The configuration uses `npx` to run the stdio server from this repository's `main` branch. For a wallet-enabled deployment, replace `main` at the end of the archive URL with a full commit SHA you have reviewed.
 
-1. In [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers), open **Settings → Developer → Edit Config**. In [Cursor](https://cursor.com/docs/context/mcp), open `.cursor/mcp.json` in your project or `~/.cursor/mcp.json` for all projects.
-2. Paste the configuration for your OS. If you already have an `mcpServers` object, add only its new `tokengate-402` entry.
+1. In [Cursor](https://cursor.com/docs/context/mcp), open `.cursor/mcp.json` in your project or `~/.cursor/mcp.json` for all projects. In [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers), open **Settings → Developer → Edit Config**.
+2. On macOS or Linux, copy the [configuration at the top](#tokengate-402). On Windows, use the block below. If you already have an `mcpServers` object, add only the `tokengate-402` entry.
 3. Save, restart the client and enable `check_base_token`. Try the prompt below with automatic payments disabled.
-
-**macOS and Linux**
-
-```json
-{
-  "mcpServers": {
-    "tokengate-402": {
-      "command": "npx",
-      "args": [
-        "--yes", "--allow-remote=root", "--ignore-scripts",
-        "https://codeload.github.com/2750046303lcx-hash/tokengate-402/tar.gz/4e81ab57f2c0780ae571df9ed40d42d3ce4d2c69"
-      ]
-    }
-  }
-}
-```
 
 **Windows**
 
@@ -57,7 +67,7 @@ Install [Node.js](https://nodejs.org/) 22 or newer with npm. The local stdio ser
       "command": "cmd.exe",
       "args": [
         "/d", "/c", "npx", "--yes", "--allow-remote=root", "--ignore-scripts",
-        "https://codeload.github.com/2750046303lcx-hash/tokengate-402/tar.gz/4e81ab57f2c0780ae571df9ed40d42d3ce4d2c69"
+        "https://codeload.github.com/2750046303lcx-hash/tokengate-402/tar.gz/main"
       ]
     }
   }
@@ -93,7 +103,7 @@ curl -i 'https://tokengate-402.2750046303lcx.workers.dev/check?address=0x833589f
 
 ## Read the risk report
 
-This illustrative HTTP 200 response shows a liquidity lookup timeout. It does not describe the example token above.
+The [live snapshot](#tokengate-402) was collected for Base USDC (`0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`). The following example illustrates a different case where the liquidity lookup timed out.
 
 ```json
 {
@@ -123,6 +133,8 @@ This illustrative HTTP 200 response shows a liquidity lookup timeout. It does no
 
 The Worker queries [GoPlus](https://docs.gopluslabs.io/reference/response-details), [Honeypot.is](https://docs.honeypot.is/ishoneypot) and [DexScreener](https://docs.dexscreener.com/api/reference) in parallel with a five-second timeout per source. `SAFE` describes the signals observed at the time of the check. It cannot guarantee that a token will remain tradable.
 
+If the Base RPC fails after settlement, the Worker returns the available evidence with HTTP 200, a receipt and the flag `BASE_CONTRACT_LOOKUP_UNAVAILABLE`. The verdict is at least `CAUTION`. Verify the contract independently before trading.
+
 ### Handle failures without paying twice
 
 | HTTP status | What your agent should do |
@@ -130,7 +142,9 @@ The Worker queries [GoPlus](https://docs.gopluslabs.io/reference/response-detail
 | `400`, `413`, `415` | Check the address, JSON and content type. Keep the request body within 4 KiB. |
 | `402` | Read the quote and `error`. If you already submitted a payment, inspect the failure and any receipt before authorizing another payment. |
 | `422` | The address has no contract code on Base. **Payment has already settled.** Verify the token address before another check. |
-| `503` or lost connection | Check for `payment_settled: true`, a receipt or an uncertain settlement. Reconcile the original authorization with the wallet before retrying. |
+| `503` or lost connection | Stop automatic payment retries. If a payment was submitted, retain the original authorization and any receipt. Check the transaction with the wallet before authorizing a new payment. |
+
+Allow enough time for confirmation. [PayAI can wait up to 100 seconds](https://docs.payai.network/x402/facilitators/capacity-and-limits) for an on-chain outcome. The Worker allows 30 seconds for verification and 110 seconds for settlement. A client deadline of 160 seconds covers those stages, the contract lookup and the parallel risk checks.
 
 ## Local development
 
@@ -146,5 +160,8 @@ npm test
 - `npm run dev` starts the local Worker. In a second terminal, run `npm run test:http` for free discovery and quote checks.
 - `npm run test:live` queries the three data sources directly in a local test without a payment.
 - `npm run build` runs a Wrangler dry run. For your own deployment, choose your Worker name and public `PAY_TO_ADDRESS` in `wrangler.toml`, review `FACILITATOR_URL` and `BASE_RPC_URL`, then run `npx wrangler login` and `npm run deploy`. The MCP wrapper pins the public endpoint and recipient separately in `mcp/server.mjs`.
+- `npx wrangler tail tokengate-402 --format pretty` streams [live Worker logs](https://developers.cloudflare.com/workers/observability/logs/real-time-logs/). Look for the HTTP status on the `[tokengate-402]` line for each check.
 
-The MCP wrapper in [`mcp/`](mcp/) is available under the [MIT License](mcp/LICENSE).
+## License
+
+TokenGate-402 and its MCP server are available under the [MIT License](LICENSE).
