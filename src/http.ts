@@ -18,6 +18,10 @@ export async function withDeadline<T>(ms: number, work: (signal: AbortSignal) =>
 
 /** Bound the actual body bytes, including when Content-Length is missing or inaccurate. */
 export async function readJson(response: Response, maxBytes: number, signal?: AbortSignal): Promise<unknown> {
+  return JSON.parse(await readText(response, maxBytes, signal));
+}
+
+export async function readText(response: Response, maxBytes: number, signal?: AbortSignal): Promise<string> {
   if (!response.body) throw new Error("Empty upstream response");
   const reader = response.body.getReader();
   const cancel = () => { void reader.cancel().catch(() => {}); };
@@ -41,7 +45,7 @@ export async function readJson(response: Response, maxBytes: number, signal?: Ab
       }
       text += decoder.decode(value, { stream: true });
     }
-    return JSON.parse(text + decoder.decode());
+    return text + decoder.decode();
   } finally {
     signal?.removeEventListener("abort", cancel);
     reader.releaseLock();

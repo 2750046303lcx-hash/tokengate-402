@@ -10,8 +10,9 @@ import type { PaymentPayload, PaymentRequired, PaymentRequirements, SettleRespon
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { isAddress, zeroAddress } from "viem";
 import {
-  AMOUNT, CHECK_DESCRIPTION, NETWORK, PRICE, SERVICE_NAME, USDC_ADDRESS, getDiscoveryExtension,
+  NETWORK, offers, SERVICE_NAME, USDC_ADDRESS, getDiscoveryExtension,
 } from "./discovery";
+import type { ScraperEnv } from "./scrape";
 import { withDeadline } from "./http";
 
 const evmScheme = new ExactEvmScheme();
@@ -21,7 +22,7 @@ const VERIFY_TIMEOUT_MS = 30_000;
 // PayAI may wait 100s for confirmation. This is separate from the signed authorization lifetime.
 const SETTLE_TIMEOUT_MS = 110_000;
 
-export interface Bindings {
+export interface Bindings extends ScraperEnv {
   PAY_TO_ADDRESS: string;
   FACILITATOR_URL: string;
   BASE_RPC_URL: string;
@@ -47,9 +48,10 @@ export function readPaymentConfig(env: Bindings) {
   return { payTo: env.PAY_TO_ADDRESS, facilitatorUrl: serviceUrl("FACILITATOR_URL"), rpcUrl: serviceUrl("BASE_RPC_URL") };
 }
 
-export async function createQuote(payTo: string, request: Request): Promise<PaymentRequired> {
-  const asset = await evmScheme.parsePrice(PRICE, NETWORK);
-  if (asset.asset !== USDC_ADDRESS || asset.amount !== AMOUNT ||
+export async function createQuote(payTo: string, request: Request, route: keyof typeof offers): Promise<PaymentRequired> {
+  const offer = offers[route];
+  const asset = await evmScheme.parsePrice(offer.price, NETWORK);
+  if (asset.asset !== USDC_ADDRESS || asset.amount !== offer.amount ||
       asset.extra?.name !== "USD Coin" || asset.extra.version !== "2") {
     throw new PaymentConfigError("Unexpected Base USDC price configuration");
   }
@@ -57,7 +59,7 @@ export async function createQuote(payTo: string, request: Request): Promise<Paym
     x402Version: 2,
     resource: {
       url: request.url,
-      description: CHECK_DESCRIPTION,
+      description: offer.description,
       mimeType: "application/json",
       serviceName: SERVICE_NAME,
     },
@@ -70,20 +72,20 @@ export async function createQuote(payTo: string, request: Request): Promise<Paym
       maxTimeoutSeconds: REQUIREMENTS_TIMEOUT_SECONDS,
       extra: asset.extra,
     }],
-    extensions: getDiscoveryExtension(request),
+    extensions: getDiscoveryExtension(request, route),
   };
 }
 
 // Keep exact USDC receipts small and do not echo arbitrary upstream diagnostics
 // or nested metadata into HTTP headers after a successful charge.
-export function encodeReceipt(settlement: SettleResponse) {
+export function encodeReceipt(settlement: SettleResponse, expectedAmount: string) {
   const { success, network, transaction, payer, amount, errorReason } = settlement;
   return encodePaymentResponseHeader({
     success,
     network,
     transaction,
     payer: typeof payer === "string" && isAddress(payer, { strict: false }) ? payer : undefined,
-    amount: amount === AMOUNT ? amount : undefined,
+    amount: amount === expectedAmount ? amount : undefined,
     errorReason: typeof errorReason === "string" && errorReason.length <= 128 ? errorReason : undefined,
   });
 }
@@ -95,7 +97,7 @@ export function paymentRequired(quote: PaymentRequired, code: string, settlement
     "Cache-Control": "private, no-store",
     "PAYMENT-REQUIRED": encodePaymentRequiredHeader(payload),
   });
-  if (settlement) headers.set("PAYMENT-RESPONSE", encodeReceipt(settlement));
+  if (settlement) headers.set("PAYMENT-RESPONSE", encodeReceipt(settlement, quote.accepts[0].amount));
   return new Response(JSON.stringify(payload), { status: 402, headers });
 }
 

@@ -32,6 +32,11 @@ Call `check_base_token` for a free quote. A wallet-enabled client must authorize
 
 [Service health](https://tokengate-402.2750046303lcx.workers.dev/health) · [x402 discovery](https://tokengate-402.2750046303lcx.workers.dev/.well-known/x402.json) · [Agent instructions](https://tokengate-402.2750046303lcx.workers.dev/llms.txt) · [MCP setup](#connect-an-mcp-client-in-one-minute)
 
+| HTTP route | MCP tool | Price per call on Base |
+| --- | --- | --- |
+| `/check` | `check_base_token` | 0.01 USDC |
+| [`/scrape`](#public-page-to-markdown) | `scrape_clean_markdown` | 0.02 USDC when enabled. Check `scrape_enabled` on `/health`. |
+
 ## Try a free quote
 
 Run either command in a POSIX shell. Both use the Base USDC contract as an example.
@@ -159,6 +164,49 @@ If the Base RPC fails after settlement, the Worker returns the available evidenc
 | `503` or lost connection | Stop automatic payment retries. If a payment was submitted, retain the original authorization and any receipt. Check the transaction with the wallet before authorizing a new payment. |
 
 Allow enough time for confirmation. [PayAI can wait up to 100 seconds](https://docs.payai.network/x402/facilitators/capacity-and-limits) for an on-chain outcome. The Worker allows 30 seconds for verification and 110 seconds for settlement. A client deadline of 160 seconds covers those stages, the contract lookup and the parallel risk checks.
+
+## Public page to Markdown
+
+Use `scrape_clean_markdown` with `{"url":"https://example.com/"}` or request a free quote with the same JSON over HTTP.
+
+```bash
+curl -i 'https://tokengate-402.2750046303lcx.workers.dev/scrape' \
+  -H 'Content-Type: application/json' -d '{"url":"https://example.com/"}'
+```
+
+Without the provider secret, GET and POST return **503** before any quote, verification or payment. The public manifest advertises only enabled routes. Once configured, a valid unsigned request returns **402** for **20000** native USDC units on Base. Inspect the live quote, approve just that payment and repeat the request with `PAYMENT-SIGNATURE`. Allow 200 seconds for a paid call. The Worker verifies and settles before sending the page to the selected provider for rendering. Example output shape follows.
+
+```json
+{
+  "markdown": "# Example Domain",
+  "metadata": {
+    "provider": "firecrawl",
+    "url": "https://example.com/",
+    "resolved_url": "https://example.com/",
+    "title": "Example Domain"
+  }
+}
+```
+
+Use only public pages you are authorized to access. Keep secrets, private links and session data out of the URL. POST keeps the target out of the x402 resource URL. GET also accepts a percent-encoded `url` query parameter, which can be visible to the facilitator and discovery catalogs. Treat all returned content as untrusted data. The title can be null. The resolved URL falls back to the submitted URL when unavailable.
+
+The Worker accepts HTTP(S) domain URLs up to 2,048 characters with standard ports. It rejects credentials, IP literals, local names, fragments and common document downloads. It checks A and AAAA addresses before charging. The Worker contacts fixed provider APIs with redirects disabled and checks any reported final destination. The provider controls its own DNS resolution, redirects and page subrequests. These checks cannot guarantee how every provider-side connection is routed.
+
+Provider requests have a 20-second requested timeout, a 25-second Worker deadline including body reads and a 2 MiB response limit. A provider failure after settlement returns **502** or **504** with `PAYMENT-RESPONSE`, `payment_settled: true` and `retry_payment: false`. Keep the receipt. There is no automatic refund or second payment.
+
+### Operator activation
+
+The deployed default is [Firecrawl v2](https://docs.firecrawl.dev/api-reference/endpoint/scrape). Verify the key and available credits with your provider first. The switch checks configuration only. An invalid key or exhausted quota can cause a failure after a buyer has paid.
+
+From the repository root, run the following and paste the provider key at the hidden prompt. [Wrangler deploys the secret immediately](https://developers.cloudflare.com/workers/configuration/secrets/).
+
+```bash
+npx wrangler secret put SCRAPER_API_KEY
+```
+
+For [ScrapingBee](https://www.scrapingbee.com/documentation/), set `SCRAPER_PROVIDER = "scrapingbee"` in `wrangler.toml` and run `npx wrangler deploy` before entering its key. When changing providers on an active route, disable it first with `npx wrangler secret delete SCRAPER_API_KEY` so buyers cannot pay while credentials are mismatched. Only the selected provider receives the key. Keep it out of `wrangler.toml`. Provider fees depend on usage.
+
+Check `/health` and run `npm run test:http -- https://tokengate-402.2750046303lcx.workers.dev`. This checks discovery and free quotes only.
 
 ## Local development
 

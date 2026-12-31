@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { decodePaymentRequiredHeader } from "@x402/core/http";
 import { PaymentRequiredV2Schema } from "@x402/core/schemas";
-
 import { validateDiscoveryExtension } from "@x402/extensions/bazaar";
 
 const baseUrl = new URL(process.argv[2] ?? "http://127.0.0.1:8787");
@@ -69,8 +68,12 @@ const discovery = await manifest.json();
 assert.equal(discovery.payment.amount, quote.amount);
 assert.equal(discovery.payment.network, network);
 assert.equal(discovery.payment.payTo, quote.payTo);
-assert.deepEqual(discovery.resources, [checkUrl]);
-assert.deepEqual(discovery.endpoints.map(endpoint => endpoint.url), [checkUrl, checkUrl]);
+const scrapeUrl = new URL("/scrape", baseUrl).href;
+assert.equal(typeof status.scrape_enabled, "boolean");
+assert.equal(discovery.scrape_enabled, status.scrape_enabled);
+const resources = status.scrape_enabled ? [checkUrl, scrapeUrl] : [checkUrl];
+assert.deepEqual(discovery.resources, resources);
+assert.deepEqual(discovery.endpoints.map(endpoint => endpoint.url), resources.flatMap(url => [url, url]));
 assert.equal(discovery.docs, llmsUrl);
 const llms = await request("/llms.txt");
 assert.equal(llms.status, 200);
@@ -85,3 +88,26 @@ if (publicWorker) {
   assert.ok(llmsText.includes(manifestUrl), `Missing public manifest URL ${manifestUrl} in llms.txt`);
 }
 console.log("附加检查通过  发现清单和 llms.txt 可免费读取");
+
+const scrape = await request("/scrape", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ url: "https://example.com/" }),
+});
+assert.equal(scrape.headers.has("payment-response"), false);
+if (status.scrape_enabled) {
+  assert.equal(scrape.status, 402);
+  const terms = decodePaymentRequiredHeader(scrape.headers.get("payment-required"));
+  assert.deepEqual(terms, await scrape.json());
+  assert.equal(terms.accepts[0].amount, "20000");
+  assert.equal(terms.accepts[0].payTo, quote.payTo);
+  assert.equal(terms.accepts[0].asset, token);
+  assert.equal(terms.accepts[0].network, network);
+  assert.equal(terms.resource.url, scrapeUrl);
+  assert.deepEqual(validateDiscoveryExtension(terms.extensions.bazaar), { valid: true });
+  assert.match(llmsText, /\$0\.02/);
+} else {
+  assert.equal(scrape.status, 503);
+  assert.equal(scrape.headers.has("payment-required"), false);
+  assert.equal((await scrape.json()).error, "scraper_unavailable");
+}
+console.log(`测试 3 通过  /scrape 返回 HTTP ${scrape.status}，没有付款`);
