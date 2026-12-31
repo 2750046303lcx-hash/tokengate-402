@@ -1,8 +1,9 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { cors } from "hono/cors";
 import { isAddress, zeroAddress } from "viem";
 import type { Address } from "viem";
-import { getDiscoveryManifest, getHealth, getLlmsTxt } from "./discovery";
+import { getDiscoveryManifest, getHealth, getLlmsTxt, USDC_ADDRESS } from "./discovery";
 import {
   createQuote, encodeReceipt, PaymentConfigError, paymentRequired, readPayment, readPaymentConfig, verifyAndSettle,
 } from "./payment";
@@ -10,14 +11,20 @@ import type { Bindings } from "./payment";
 import { checkTokenRisk, flagUnknownContract } from "./risk";
 import { readJson, withDeadline } from "./http";
 
-const app = new Hono<{ Bindings: Bindings }>();
+const app = new Hono<{ Bindings: Bindings; Variables: { paymentStage: string } }>();
+
+app.use("*", cors({
+  allowMethods: ["GET", "POST", "OPTIONS"],
+  allowHeaders: ["Content-Type", "PAYMENT-SIGNATURE"],
+  exposeHeaders: ["PAYMENT-REQUIRED", "PAYMENT-RESPONSE"],
+}));
 
 app.get("/health", c => {
   readPaymentConfig(c.env);
   return c.json(getHealth());
 });
 
-app.on("GET", ["/.well-known/x402.json", "/.well-known/x402"], c => {
+app.on("GET", ["/", "/.well-known/x402.json", "/.well-known/x402"], c => {
   const config = readPaymentConfig(c.env);
   return c.json(getDiscoveryManifest({ origin: new URL(c.req.url).origin, ...config }));
 });
@@ -48,9 +55,12 @@ async function hasBaseContractCode(address: Address, rpcUrl: string): Promise<bo
 
 app.use("/check", async (c, next) => {
   c.header("Cache-Control", "private, no-store");
+  c.set("paymentStage", "input");
   await next();
-  // Never log payment headers, addresses or request bodies.
-  console.info(`[tokengate-402] ${c.req.method} /check HTTP ${c.res.status}`);
+  console.info({
+    service: "tokengate-402", method: c.req.method, path: c.req.path, status: c.res.status,
+    signed: Boolean(c.req.header("PAYMENT-SIGNATURE")), stage: c.get("paymentStage"),
+  });
 });
 
 const checkBodyLimit = bodyLimit({
@@ -63,12 +73,22 @@ app.on(["GET", "POST"], "/check", checkBodyLimit, async c => {
   if (c.req.raw.method === "HEAD") return c.body(null, 405, { Allow: "GET, POST" });
 
   const method = c.req.method === "POST" ? "POST" : "GET";
+  if (c.req.url.length > 1024) return c.json({ error: "uri_too_long" }, 414);
   const { payTo, facilitatorUrl, rpcUrl } = readPaymentConfig(c.env);
   const quote = await createQuote(payTo, c.req.raw);
   const signature = c.req.header("PAYMENT-SIGNATURE");
-  if (!signature) return paymentRequired(quote, "payment_required");
+  if (!signature) {
+    c.set("paymentStage", "quote");
+    return paymentRequired(quote, "payment_required");
+  }
 
   let address: unknown = c.req.query("address");
+  // The listed, parameterless GET is a real check of the advertised example.
+  // Never silently substitute USDC for an empty, misspelled or ambiguous input.
+  if (method === "GET" && !new URL(c.req.url).search) address = USDC_ADDRESS;
+  if (method === "GET" && (c.req.queries("address")?.length ?? 0) > 1) {
+    return c.json({ error: "invalid_address" }, 400);
+  }
   if (method === "POST") {
     const mediaType = c.req.header("Content-Type")?.split(";", 1)[0].trim().toLowerCase();
     if (mediaType !== "application/json") return c.json({ error: "expected_json_body" }, 415);
@@ -84,9 +104,11 @@ app.on(["GET", "POST"], "/check", checkBodyLimit, async c => {
   }
 
   const [requirements] = quote.accepts;
+  c.set("paymentStage", "invalid_payment_signature");
   const payment = readPayment(signature, quote);
   if (!payment) return paymentRequired(quote, "invalid_payment_signature");
   const outcome = await verifyAndSettle(facilitatorUrl, payment, requirements);
+  c.set("paymentStage", outcome.status === "settled" ? "settled" : outcome.code);
   if (outcome.status === "rejected") return paymentRequired(quote, outcome.code, outcome.settlement);
   if (outcome.settlement) c.header("PAYMENT-RESPONSE", encodeReceipt(outcome.settlement));
   if (outcome.status === "unavailable") return c.json({ error: outcome.code, retry_payment: false }, 503);

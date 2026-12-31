@@ -32,10 +32,10 @@ function toolResult(data, isError, receipt) {
   return result;
 }
 
-function quoteResult(response, receipt) {
+function quoteResult(response, receipt, url) {
   const header = response.headers.get("PAYMENT-REQUIRED");
   const quote = PaymentRequiredV2Schema.parse(decodePaymentRequiredHeader(header));
-  if (quote.resource.url !== endpoint || quote.accepts.length !== 1 || !matchesPrice(quote.accepts[0])) {
+  if (quote.resource.url !== url.href || quote.accepts.length !== 1 || !matchesPrice(quote.accepts[0])) {
     return toolResult({ error: "unexpected_payment_terms" }, true, receipt);
   }
   // The HTTP discovery example contains a sample verdict. Keep it out of unpaid tool results.
@@ -54,7 +54,7 @@ async function checkToken({ address }, { mcpReq }) {
   if (payment !== undefined) {
     const parsed = PaymentPayloadV2Schema.safeParse(payment);
     if (!parsed.success || !matchesPrice(parsed.data.accepted)
-        || (parsed.data.resource && parsed.data.resource.url !== endpoint)) {
+        || (parsed.data.resource && parsed.data.resource.url !== url.href)) {
       return toolResult({ error: "invalid_x402_payment" }, true);
     }
     headers.set("PAYMENT-SIGNATURE", encodePaymentSignatureHeader(parsed.data));
@@ -71,7 +71,7 @@ async function checkToken({ address }, { mcpReq }) {
     });
     const receiptHeader = response.headers.get("PAYMENT-RESPONSE");
     if (receiptHeader) receipt = decodePaymentResponseHeader(receiptHeader);
-    if (response.status === 402) return quoteResult(response, receipt);
+    if (response.status === 402) return quoteResult(response, receipt, url);
 
     const data = await response.json();
     if (!response.ok) {

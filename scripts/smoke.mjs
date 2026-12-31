@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { decodePaymentRequiredHeader } from "@x402/core/http";
 import { PaymentRequiredV2Schema } from "@x402/core/schemas";
 
+import { validateDiscoveryExtension } from "@x402/extensions/bazaar";
+
 const baseUrl = new URL(process.argv[2] ?? "http://127.0.0.1:8787");
 const checkUrl = new URL("/check", baseUrl).href;
 const manifestUrl = new URL("/.well-known/x402.json", baseUrl).href;
@@ -31,7 +33,10 @@ async function testQuote(response, method) {
   assert.ok(header, "Missing PAYMENT-REQUIRED");
   assert.deepEqual(decodePaymentRequiredHeader(header), body);
   const quote = PaymentRequiredV2Schema.parse(body);
-  assert.equal(quote.resource?.url, checkUrl);
+  assert.equal(quote.resource?.url, response.url);
+  assert.ok(header.length <= 6000);
+  assert.match(response.headers.get("access-control-expose-headers") ?? "", /PAYMENT-REQUIRED.*PAYMENT-RESPONSE/i);
+  assert.deepEqual(validateDiscoveryExtension(quote.extensions.bazaar), { valid: true });
   if (publicWorker) assert.doesNotMatch(JSON.stringify(body), loopbackUrl);
   assert.equal(quote.accepts.length, 1);
   const [offer] = quote.accepts;

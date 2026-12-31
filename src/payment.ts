@@ -56,7 +56,7 @@ export async function createQuote(payTo: string, request: Request): Promise<Paym
   return {
     x402Version: 2,
     resource: {
-      url: new URL("/check", request.url).href,
+      url: request.url,
       description: CHECK_DESCRIPTION,
       mimeType: "application/json",
       serviceName: SERVICE_NAME,
@@ -105,7 +105,8 @@ export function readPayment(signature: string, quote: PaymentRequired): PaymentP
     const parsed = PaymentPayloadV2Schema.safeParse(decodePaymentSignatureHeader(signature));
     if (!parsed.success) return null;
     const [requirements] = quote.accepts;
-    const { accepted, payload } = parsed.data;
+    const { accepted, payload, resource } = parsed.data;
+    if (resource && resource.url !== quote.resource.url) return null;
     if (accepted.scheme !== requirements.scheme || accepted.network !== requirements.network ||
         accepted.amount !== requirements.amount || accepted.asset.toLowerCase() !== requirements.asset.toLowerCase() ||
         accepted.payTo.toLowerCase() !== requirements.payTo.toLowerCase() ||
@@ -114,9 +115,17 @@ export function readPayment(signature: string, quote: PaymentRequired): PaymentP
         (accepted.extra?.assetTransferMethod ?? "eip3009") !== "eip3009") return null;
 
     const authorization = payload.authorization;
-    if (!authorization || typeof authorization !== "object" || Array.isArray(authorization) ||
+    if (typeof payload.signature !== "string" || !/^0x(?:[a-fA-F0-9]{2})+$/.test(payload.signature) ||
+        !authorization || typeof authorization !== "object" || Array.isArray(authorization) ||
         !("from" in authorization) || typeof authorization.from !== "string" ||
         !isAddress(authorization.from, { strict: false }) || authorization.from === zeroAddress ||
+        authorization.from.toLowerCase() === requirements.payTo.toLowerCase() ||
+        !("nonce" in authorization) || typeof authorization.nonce !== "string" ||
+        !/^0x[0-9a-fA-F]{64}$/.test(authorization.nonce) ||
+        !("validAfter" in authorization) || typeof authorization.validAfter !== "string" ||
+        !/^\d{1,78}$/.test(authorization.validAfter) ||
+        !("validBefore" in authorization) || typeof authorization.validBefore !== "string" ||
+        !/^\d{1,78}$/.test(authorization.validBefore) ||
         !("to" in authorization) || typeof authorization.to !== "string" ||
         authorization.to.toLowerCase() !== requirements.payTo.toLowerCase() ||
         !("value" in authorization) || authorization.value !== requirements.amount) return null;

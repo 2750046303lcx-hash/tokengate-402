@@ -50,6 +50,20 @@ Expect **HTTP 402 Payment Required** with an x402 v2 quote in the JSON body and 
 
 Use a deployed Base token contract for `address`. Supply `0x` followed by 40 hex digits, in lowercase or EIP-55 checksum form. The zero address is invalid.
 
+The bare `GET /check` is a working [PayAPI Market test route](https://payapi.market/guides/canary-payer-spec). A paid retry checks native Base USDC at the same price. POST requires an explicit address. The quote preserves the requested URL. Browser clients can read both x402 response headers. The root URL also serves the public discovery manifest. Public HTTP 200 responses and unsigned quotes do not indicate sales. [PayAI Bazaar](https://docs.payai.network/x402/facilitators/bazaar) handles indexing separately from PayAPI verification.
+
+## Test a real 0.01 USDC payment
+
+From the repository root after `npm ci`, run `npm run test:pay -- --dry-run` for a live, unsigned quote. This mode never opens the wallet.
+
+For a **real Base mainnet charge**, copy `.env.example` to `.env` if needed. Set `TEST_BUYER_PRIVATE_KEY` in that local file to a separate test wallet's private key (64 hex digits, optional `0x` prefix). Fund it with a small amount of native Base USDC. Keep this key out of Git, Cloudflare, MCP and chat.
+
+```bash
+npm run test:pay
+```
+
+The script checks the live quote against a fixed URL, chain, token, recipient, price and authorization lifetime. It signs once via the x402 EVM SDK, prints the facilitator receipt and BaseScan link, checks the USDC transfer and authorization nonce via public Base RPC, and prints the HTTP 200 report. It never auto-pays again. If confirmation fails or a response is lost, check your wallet and the original transaction before rerunning. Each new run can spend another 0.01 USDC.
+
 ## Connect an MCP client in one minute
 
 Install [Node.js](https://nodejs.org/) 22 or newer with npm. The configuration uses `npx` to run the stdio server from this repository's `main` branch. For a wallet-enabled deployment, replace `main` at the end of the archive URL with a full commit SHA you have reviewed.
@@ -160,7 +174,7 @@ npm test
 - `npm run dev` starts the local Worker. In a second terminal, run `npm run test:http` for free discovery and quote checks.
 - `npm run test:live` queries the three data sources directly in a local test without a payment.
 - `npm run build` runs a Wrangler dry run. For your own deployment, choose your Worker name and public `PAY_TO_ADDRESS` in `wrangler.toml`, review `FACILITATOR_URL` and `BASE_RPC_URL`, then run `npx wrangler login` and `npm run deploy`. The MCP wrapper pins the public endpoint and recipient separately in `mcp/server.mjs`.
-- `npx wrangler tail tokengate-402 --format pretty` streams [live Worker logs](https://developers.cloudflare.com/workers/observability/logs/real-time-logs/). Look for the HTTP status on the `[tokengate-402]` line for each check.
+- `npx wrangler tail tokengate-402 --format pretty` streams [live Worker logs](https://developers.cloudflare.com/workers/observability/logs/real-time-logs/). Filter the application logs by `path`, `status`, `signed` and `stage`. A `settled` event means the facilitator confirmed payment. For accounting, reconcile unique transaction hashes with native USDC transfers to your address.
 
 ## License
 

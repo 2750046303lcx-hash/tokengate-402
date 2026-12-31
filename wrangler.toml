@@ -5,6 +5,10 @@ preview_urls = false
 compatibility_date = "2026-12-29"
 compatibility_flags = ["nodejs_compat"]
 
+[observability.logs]
+enabled = true
+invocation_logs = false
+
 [vars]
 PAY_TO_ADDRESS = "0x2140ef918699e6C8Fe40Ac3bE05eCB274753c5F9"
 FACILITATOR_URL = "https://facilitator.payai.network"

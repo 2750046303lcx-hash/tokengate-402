@@ -5,6 +5,7 @@ import { setImmediate } from "node:timers/promises";
 import {
   decodePaymentRequiredHeader,
   decodePaymentResponseHeader,
+  decodePaymentSignatureHeader,
   encodePaymentSignatureHeader,
 } from "@x402/core/http";
 import { validateDiscoveryExtension, type DiscoveryExtension } from "@x402/extensions/bazaar";
@@ -124,6 +125,9 @@ async function readQuote(method: "GET" | "POST") {
   const header = response.headers.get("PAYMENT-REQUIRED");
   assert.ok(header, "A 402 response must carry the x402 quote header");
   const quote = decodePaymentRequiredHeader(header);
+  assert.ok(header.length <= 6000);
+  assert.equal(quote.resource.url, origin + "/check" + (method === "GET" ? "?address=" + asset : ""));
+  assert.match(response.headers.get("access-control-expose-headers") ?? "", /PAYMENT-REQUIRED.*PAYMENT-RESPONSE/i);
   const discovery = quote.extensions?.bazaar as DiscoveryExtension | undefined;
   assert.ok(discovery, "The 402 quote must include Bazaar discovery metadata");
   assert.ok(discovery.info.input.type === "http");
@@ -247,6 +251,43 @@ test("oversized POST bodies return 413 with or without Content-Length before any
 test("mock rejects a malformed payment header before any outbound call", async context => {
   const calls = mockUpstreams(context);
   await assertNoRiskResult(await check("GET", "!invalid-base64!"));
+  assert.deepEqual(calls, []);
+});
+
+test("browser preflight and HEAD never trigger payment", async context => {
+  const calls = mockUpstreams(context);
+  const preflight = await app.request("/check", { method: "OPTIONS" }, environment);
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get("access-control-allow-headers")!, /PAYMENT-SIGNATURE/);
+  assert.equal((await app.request("/check", { method: "HEAD" }, environment)).status, 405);
+  assert.deepEqual(calls, []);
+});
+
+test("a bare signed GET checks the advertised USDC example only after settlement", async context => {
+  const calls = mockUpstreams(context);
+  const payload = decodePaymentSignatureHeader(await mockSignature("GET"));
+  const bare = await app.request("/check", {}, environment);
+  payload.resource = decodePaymentRequiredHeader(bare.headers.get("PAYMENT-REQUIRED")!).resource;
+  const headers = { "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(payload) };
+  for (const query of ["?address=", "?addr=abc", "?address=" + asset + "&address=" + asset]) {
+    await assertNoRiskResult(await app.request("/check" + query, { headers }, environment), 400);
+  }
+  assert.deepEqual(calls, []);
+  await assertRiskResult(await app.request("/check", { headers }, environment));
+  assert.deepEqual(calls, expectedRequests);
+});
+
+test("rejects self transfers, malformed EIP-3009 fields and mismatched resources locally", async context => {
+  const calls = mockUpstreams(context);
+  const signature = await mockSignature("GET");
+  for (const field of [{ from: payTo }, { nonce: "x" }, { validBefore: null }, { validAfter: "-1" }]) {
+    const payload = decodePaymentSignatureHeader(signature);
+    Object.assign(payload.payload.authorization as object, field);
+    await assertNoRiskResult(await check("GET", encodePaymentSignatureHeader(payload)));
+  }
+  const other = decodePaymentSignatureHeader(signature);
+  other.resource = { url: origin + "/different" };
+  await assertNoRiskResult(await check("GET", encodePaymentSignatureHeader(other)));
   assert.deepEqual(calls, []);
 });
 

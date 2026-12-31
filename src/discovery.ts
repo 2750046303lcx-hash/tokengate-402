@@ -22,6 +22,11 @@ const inputSchema = {
   required: ["address"],
 }
 
+const getInputSchema = {
+  type: "object",
+  properties: { address: { ...addressSchema, default: USDC_ADDRESS } },
+}
+
 const sourceStatusSchema = {
   type: "string",
   enum: ["ok", "partial", "no_data", "timeout", "error"],
@@ -60,7 +65,7 @@ const checkInputExample = { address: USDC_ADDRESS }
 export function getDiscoveryExtension(request: Request) {
   const discovery = {
     input: checkInputExample,
-    inputSchema,
+    inputSchema: request.method === "GET" ? getInputSchema : inputSchema,
     output: {
       example: {
         verdict: "SAFE",
@@ -130,7 +135,7 @@ export function getDiscoveryManifest({ origin, payTo, facilitatorUrl }: Discover
     description: CHECK_DESCRIPTION,
     resources: [url],
     endpoints: [
-      { method: "GET", path: "/check", url, input: { in: "query", schema: inputSchema, example: checkInputExample } },
+      { method: "GET", path: "/check", url, input: { in: "query", schema: getInputSchema, example: checkInputExample } },
       {
         method: "POST",
         path: "/check",
@@ -172,7 +177,7 @@ API base URL ${origin}
 
 Use \`GET ${getExample.href}\` or \`POST ${checkUrl.href}\` with \`Content-Type: application/json\` and body \`${JSON.stringify(checkInputExample)}\`.
 
-The required \`address\` is a Base token contract address (\`0x\` followed by 40 hexadecimal digits). Submit the request, read the x402 quote in the \`PAYMENT-REQUIRED\` header of the HTTP 402 response, then repeat the same request with your x402 \`PAYMENT-SIGNATURE\` header. After successful settlement, the gateway checks for deployed code on Base and fetches risk data. Use a deployed token address. If the gateway finds no contract code, it returns HTTP 422 with the settlement receipt.
+GET without a query checks Base USDC at the same price. POST requires the address. The \`address\` is a Base token contract address (\`0x\` followed by 40 hexadecimal digits). Submit the request, read the x402 quote in the \`PAYMENT-REQUIRED\` header of the HTTP 402 response, then repeat the same request with your x402 \`PAYMENT-SIGNATURE\` header. After successful settlement, the gateway checks for deployed code on Base and fetches risk data. Use a deployed token address. If the gateway finds no contract code, it returns HTTP 422 with the settlement receipt.
 
 If the contract lookup is unavailable after settlement, the paid report includes BASE_CONTRACT_LOOKUP_UNAVAILABLE and a verdict of at least CAUTION. Treat HTTP 503 or a lost payment response as unresolved. Check the original authorization before paying again.
 
