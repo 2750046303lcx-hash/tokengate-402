@@ -28,9 +28,9 @@ Pre-trade safety check for Base tokens. Aggregates GoPlus + Honeypot.is + DexScr
 
 Call `check_base_token` for a free quote. A wallet-enabled client must authorize the payment to receive a report. The snapshot above uses the same risk engine with live public sources and required no payment.
 
-**Public endpoint** · `https://tokengate-402.2750046303lcx.workers.dev/check`
+**Public endpoint** · `https://api.paygate402.xyz/check`
 
-[Service health](https://tokengate-402.2750046303lcx.workers.dev/health) · [x402 discovery](https://tokengate-402.2750046303lcx.workers.dev/.well-known/x402.json) · [Agent instructions](https://tokengate-402.2750046303lcx.workers.dev/llms.txt) · [MCP setup](#connect-an-mcp-client-in-one-minute)
+[Service health](https://api.paygate402.xyz/health) · [x402 discovery](https://api.paygate402.xyz/.well-known/x402.json) · [Agent instructions](https://api.paygate402.xyz/llms.txt) · [MCP setup](#connect-an-mcp-client-in-one-minute)
 
 | HTTP route | MCP tool | Price per call on Base |
 | --- | --- | --- |
@@ -42,11 +42,11 @@ Call `check_base_token` for a free quote. A wallet-enabled client must authorize
 Run either command in a POSIX shell. Both use the Base USDC contract as an example.
 
 ```bash
-curl -i 'https://tokengate-402.2750046303lcx.workers.dev/check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
+curl -i 'https://api.paygate402.xyz/check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
 ```
 
 ```bash
-curl -i 'https://tokengate-402.2750046303lcx.workers.dev/check' \
+curl -i 'https://api.paygate402.xyz/check' \
   -H 'Content-Type: application/json' \
   -d '{"address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}'
 ```
@@ -116,7 +116,7 @@ Keep wallet credentials in the client wallet. Never paste a private key or recov
 3. Save the `PAYMENT-RESPONSE` receipt when present. The Worker waits for the facilitator to verify and confirm settlement before it checks contract code and queries the three risk sources.
 
 ```bash
-curl -i 'https://tokengate-402.2750046303lcx.workers.dev/check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' \
+curl -i 'https://api.paygate402.xyz/check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' \
   -H "PAYMENT-SIGNATURE: $PAYMENT_SIGNATURE"
 ```
 
@@ -170,7 +170,7 @@ Allow enough time for confirmation. [PayAI can wait up to 100 seconds](https://d
 Use `scrape_clean_markdown` with `{"url":"https://example.com/"}` or request a free quote with the same JSON over HTTP.
 
 ```bash
-curl -i 'https://tokengate-402.2750046303lcx.workers.dev/scrape' \
+curl -i 'https://api.paygate402.xyz/scrape' \
   -H 'Content-Type: application/json' -d '{"url":"https://example.com/"}'
 ```
 
@@ -206,7 +206,7 @@ npx wrangler secret put SCRAPER_API_KEY
 
 For [ScrapingBee](https://www.scrapingbee.com/documentation/), set `SCRAPER_PROVIDER = "scrapingbee"` in `wrangler.toml` and run `npx wrangler deploy` before entering its key. When changing providers on an active route, disable it first with `npx wrangler secret delete SCRAPER_API_KEY` so buyers cannot pay while credentials are mismatched. Only the selected provider receives the key. Keep it out of `wrangler.toml`. Provider fees depend on usage.
 
-Check `/health` and run `npm run test:http -- https://tokengate-402.2750046303lcx.workers.dev`. This checks discovery and free quotes only.
+Check `/health` and run `npm run test:http -- https://api.paygate402.xyz`. This checks discovery and free quotes only.
 
 ## Local development
 

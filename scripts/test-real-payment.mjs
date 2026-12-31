@@ -15,7 +15,7 @@ import { base } from "viem/chains";
 const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const recipient = "0x2140ef918699e6C8Fe40Ac3bE05eCB274753c5F9";
 const network = "eip155:8453";
-const url = `https://tokengate-402.2750046303lcx.workers.dev/check?address=${usdc}`;
+const url = `https://api.paygate402.xyz/check?address=${usdc}`;
 const same = (a, b) => typeof a === "string" && a.toLowerCase() === b.toLowerCase();
 const events = parseAbi([
   "event Transfer(address indexed from, address indexed to, uint256 value)",

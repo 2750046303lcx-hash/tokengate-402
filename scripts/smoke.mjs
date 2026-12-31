@@ -7,7 +7,8 @@ const baseUrl = new URL(process.argv[2] ?? "http://127.0.0.1:8787");
 const checkUrl = new URL("/check", baseUrl).href;
 const manifestUrl = new URL("/.well-known/x402.json", baseUrl).href;
 const llmsUrl = new URL("/llms.txt", baseUrl).href;
-const publicWorker = baseUrl.protocol === "https:" && baseUrl.hostname.endsWith(".workers.dev");
+const publicWorker = baseUrl.protocol === "https:" &&
+  (baseUrl.hostname === "api.paygate402.xyz" || baseUrl.hostname.endsWith(".workers.dev"));
 const loopbackUrl = /https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?=[:/?#"')\s]|$)/i;
 const token = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const network = "eip155:8453";

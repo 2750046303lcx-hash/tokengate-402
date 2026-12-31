@@ -12,7 +12,7 @@ import { isIP } from "node:net";
 import { isAddress, zeroAddress } from "viem";
 import { z } from "zod";
 
-const origin = "https://tokengate-402.2750046303lcx.workers.dev";
+const origin = "https://api.paygate402.xyz";
 const network = "eip155:8453";
 const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const recipient = "0x2140ef918699e6C8Fe40Ac3bE05eCB274753c5F9";

@@ -9,7 +9,7 @@ import { matchesTransfer, runPayment } from "../scripts/test-real-payment.mjs";
 import app from "../src/index.ts";
 
 const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
-const endpoint = `https://tokengate-402.2750046303lcx.workers.dev/check?address=${usdc}`;
+const endpoint = `https://api.paygate402.xyz/check?address=${usdc}`;
 const env = {
   PAY_TO_ADDRESS: "0x2140ef918699e6C8Fe40Ac3bE05eCB274753c5F9",
   FACILITATOR_URL: "https://facilitator.test",

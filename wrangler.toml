@@ -2,6 +2,7 @@ name = "tokengate-402"
 main = "src/index.ts"
 workers_dev = true
 preview_urls = false
+routes = [{ pattern = "api.paygate402.xyz", custom_domain = true }]
 compatibility_date = "2026-12-29"
 compatibility_flags = ["nodejs_compat"]
 
