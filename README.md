@@ -1,21 +1,67 @@
 # TokenGate-402
 
-Pre-trade safety check for Base tokens. Aggregates GoPlus + Honeypot.is + DexScreener. $0.01 USDC per call via x402 — no signup, no API keys.
+**Pay-per-call HTTP & MCP utilities for AI agents on Base — zero signup, zero credit card, zero monthly fee.**
 
-**Cursor / Claude Desktop** · Node.js 22+ · [Setup and Windows config](#connect-an-mcp-client-in-one-minute)
+Two x402 v2 endpoints running at [`https://api.paygate402.xyz`](https://api.paygate402.xyz), settled in native Base USDC (`eip155:8453`):
+
+| Endpoint | MCP tool | What it returns | Price per call |
+| --- | --- | --- | --- |
+| **`POST /scrape`** (`GET` also supported) | `scrape_clean_markdown` | Render any public webpage to clean Markdown + metadata (Firecrawl v2 backend) | **$0.02 USDC** |
+| **`GET /check`** (`POST` also supported) | `check_base_token` | Pre-trade Base token safety report (GoPlus + Honeypot.is + DexScreener) | **$0.01 USDC** |
+
+No account, no API keys to rotate, no recurring subscription. Every unpaid call returns a free HTTP `402` x402 v2 quote.
+
+[Service health](https://api.paygate402.xyz/health) · [x402 discovery](https://api.paygate402.xyz/.well-known/x402.json) · [Agent instructions (`llms.txt`)](https://api.paygate402.xyz/llms.txt) · [MCP setup](#connect-an-mcp-client-in-one-minute)
+
+## Try either endpoint right now (free quotes)
+
+```bash
+# 1. Clean Webpage → Markdown ($0.02 USDC on paid retry)
+curl -i 'https://api.paygate402.xyz/scrape' \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://example.com/"}'
+
+# 2. Base Token Safety Check ($0.01 USDC on paid retry)
+curl -i 'https://api.paygate402.xyz/check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
+```
+
+## Quick MCP setup (Claude Desktop / Cursor / generic MCP clients)
+
+Requires Node.js 22+. Points directly at `https://api.paygate402.xyz` with both `scrape_clean_markdown` and `check_base_token` registered.
+
+**Claude Desktop / Cursor / generic stdio MCP (macOS & Linux)**
 
 ```json
 {
   "mcpServers": {
-    "tokengate-402": { "command": "npx", "args": [
-      "--yes", "--allow-remote=root", "--ignore-scripts",
-      "https://codeload.github.com/2750046303lcx-hash/tokengate-402/tar.gz/main"
-    ] }
+    "tokengate-402": {
+      "command": "npx",
+      "args": [
+        "--yes", "--allow-remote=root", "--ignore-scripts",
+        "https://codeload.github.com/2750046303lcx-hash/tokengate-402/tar.gz/main"
+      ]
+    }
   }
 }
 ```
 
-**Base USDC risk report** · 2026-12-30 07:19:11 UTC · Live data from the local aggregator
+> **Windows:** wrap the command with `"command": "cmd.exe"` and prepend `"/d", "/c", "npx", ...` — see the [full MCP section](#connect-an-mcp-client-in-one-minute).
+
+**Sample `/scrape` output**
+
+```json
+{
+  "markdown": "# Example Domain",
+  "metadata": {
+    "provider": "firecrawl",
+    "url": "https://example.com/",
+    "resolved_url": "https://example.com/",
+    "title": "Example Domain"
+  }
+}
+```
+
+**Sample `/check` output** · Base USDC · 2026-12-30 07:19:11 UTC · Live data from the local aggregator
 
 ```json
 {
@@ -26,20 +72,11 @@ Pre-trade safety check for Base tokens. Aggregates GoPlus + Honeypot.is + DexScr
 }
 ```
 
-Call `check_base_token` for a free quote. A wallet-enabled client must authorize the payment to receive a report. The snapshot above uses the same risk engine with live public sources and required no payment.
-
-**Public endpoint** · `https://api.paygate402.xyz/check`
-
-[Service health](https://api.paygate402.xyz/health) · [x402 discovery](https://api.paygate402.xyz/.well-known/x402.json) · [Agent instructions](https://api.paygate402.xyz/llms.txt) · [MCP setup](#connect-an-mcp-client-in-one-minute)
-
-| HTTP route | MCP tool | Price per call on Base |
-| --- | --- | --- |
-| `/check` | `check_base_token` | 0.01 USDC |
-| [`/scrape`](#public-page-to-markdown) | `scrape_clean_markdown` | 0.02 USDC when enabled. Check `scrape_enabled` on `/health`. |
+Call `scrape_clean_markdown` or `check_base_token` for a free quote. A wallet-enabled client must authorize the payment to receive the live response.
 
 ## Try a free quote
 
-Run either command in a POSIX shell. Both use the Base USDC contract as an example.
+Run either command in a POSIX shell.
 
 ```bash
 curl -i 'https://api.paygate402.xyz/check?address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
@@ -57,25 +94,31 @@ Use a deployed Base token contract for `address`. Supply `0x` followed by 40 hex
 
 The bare `GET /check` is a working [PayAPI Market test route](https://payapi.market/guides/canary-payer-spec). A paid retry checks native Base USDC at the same price. POST requires an explicit address. The quote preserves the requested URL. Browser clients can read both x402 response headers. The root URL also serves the public discovery manifest. Public HTTP 200 responses and unsigned quotes do not indicate sales. [PayAI Bazaar](https://docs.payai.network/x402/facilitators/bazaar) handles indexing separately from PayAPI verification.
 
-## Test a real 0.01 USDC payment
+## Test a real payment (0.01 / 0.02 USDC)
 
-From the repository root after `npm ci`, run `npm run test:pay -- --dry-run` for a live, unsigned quote. This mode never opens the wallet.
+From the repository root after `npm ci`, run either dry-run command for a live, unsigned quote. Dry runs never open the wallet.
+
+```bash
+npm run test:pay -- --dry-run          # /check ($0.01 USDC)
+npm run test:pay:scrape -- --dry-run   # /scrape ($0.02 USDC)
+```
 
 For a **real Base mainnet charge**, copy `.env.example` to `.env` if needed. Set `TEST_BUYER_PRIVATE_KEY` in that local file to a separate test wallet's private key (64 hex digits, optional `0x` prefix). Fund it with a small amount of native Base USDC. Keep this key out of Git, Cloudflare, MCP and chat.
 
 ```bash
-npm run test:pay
+npm run test:pay         # spends 0.01 USDC on /check
+npm run test:pay:scrape  # spends 0.02 USDC on /scrape (https://example.com/)
 ```
 
-The script checks the live quote against a fixed URL, chain, token, recipient, price and authorization lifetime. It signs once via the x402 EVM SDK, prints the facilitator receipt and BaseScan link, checks the USDC transfer and authorization nonce via public Base RPC, and prints the HTTP 200 report. It never auto-pays again. If confirmation fails or a response is lost, check your wallet and the original transaction before rerunning. Each new run can spend another 0.01 USDC.
+Both scripts check the live quote against a fixed URL, chain, token, recipient, price and authorization lifetime. They sign once via the x402 EVM SDK, print the facilitator receipt and BaseScan link, verify the USDC transfer and authorization nonce via public Base RPC, and print the HTTP 200 response. They never auto-pay again. If confirmation fails or a response is lost, check your wallet and the original transaction before rerunning.
 
 ## Connect an MCP client in one minute
 
 Install [Node.js](https://nodejs.org/) 22 or newer with npm. The configuration uses `npx` to run the stdio server from this repository's `main` branch. For a wallet-enabled deployment, replace `main` at the end of the archive URL with a full commit SHA you have reviewed.
 
 1. In [Cursor](https://cursor.com/docs/context/mcp), open `.cursor/mcp.json` in your project or `~/.cursor/mcp.json` for all projects. In [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers), open **Settings → Developer → Edit Config**.
-2. On macOS or Linux, copy the [configuration at the top](#tokengate-402). On Windows, use the block below. If you already have an `mcpServers` object, add only the `tokengate-402` entry.
-3. Save, restart the client and enable `check_base_token`. Try the prompt below with automatic payments disabled.
+2. On macOS or Linux, copy the [configuration at the top](#quick-mcp-setup-claude-desktop--cursor--generic-mcp-clients). On Windows, use the block below. If you already have an `mcpServers` object, add only the `tokengate-402` entry.
+3. Save, restart the client and enable `scrape_clean_markdown` and `check_base_token`. Try the prompt below with automatic payments disabled.
 
 **Windows**
 
