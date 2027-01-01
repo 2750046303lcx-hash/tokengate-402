@@ -485,3 +485,46 @@ test("mock reports the settled payment and skips risk sources when Base finds no
   assert.deepEqual(await response.json(), { error: "no_base_contract_code", payment_settled: true });
   assert.deepEqual(calls, ["verify", "settle", "eth_getCode"]);
 });
+
+test("openapi discovery document follows x402scan spec and tracks scraper availability", async () => {
+  for (const enabled of [false, true]) {
+    const env = enabled ? { ...environment, SCRAPER_API_KEY: "offline-fixture-only" } : environment;
+    const response = await app.request("https://tokengate-402.2750046303lcx.workers.dev/openapi.json", {}, env);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /application\/json/i);
+    const doc = await response.json() as {
+      openapi: string;
+      info: { title: string; version: string; "x-guidance": string };
+      servers: { url: string }[];
+      paths: Record<string, Record<string, {
+        "x-payment-info": { price: { mode: string; currency: string; amount: string }; protocols: object[] };
+        responses: Record<string, { description: string }>;
+      }>>;
+    };
+    assert.equal(doc.openapi, "3.1.0");
+    assert.equal(doc.info.title, "tokengate-402");
+    assert.ok(doc.info.version);
+    assert.ok(doc.info["x-guidance"].length > 0);
+    assert.deepEqual(doc.servers, [{ url: "https://api.paygate402.xyz" }]);
+    for (const method of ["get", "post"]) {
+      const op = doc.paths["/check"][method];
+      assert.deepEqual(op["x-payment-info"], {
+        price: { mode: "fixed", currency: "USD", amount: "0.010000" },
+        protocols: [{ x402: {} }],
+      });
+      assert.ok(op.responses["200"] && op.responses["402"]);
+    }
+    if (enabled) {
+      for (const method of ["get", "post"]) {
+        const op = doc.paths["/scrape"][method];
+        assert.deepEqual(op["x-payment-info"], {
+          price: { mode: "fixed", currency: "USD", amount: "0.020000" },
+          protocols: [{ x402: {} }],
+        });
+        assert.ok(op.responses["200"] && op.responses["402"]);
+      }
+    } else {
+      assert.equal(doc.paths["/scrape"], undefined);
+    }
+  }
+});

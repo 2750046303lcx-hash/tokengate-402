@@ -144,6 +144,7 @@ export function getHealth(scrapeEnabled: boolean) {
     endpoints: [
       { method: "GET", path: "/health", description: "Service status", paid: false },
       { method: "GET", path: "/.well-known/x402.json", description: "x402 service manifest", paid: false },
+      { method: "GET", path: "/openapi.json", description: "OpenAPI 3.1 discovery document", paid: false },
       { method: "GET", path: "/llms.txt", description: "Usage guide for AI agents", paid: false },
       { method: "GET", path: "/check", description: CHECK_DESCRIPTION, paid: true },
       { method: "POST", path: "/check", description: CHECK_DESCRIPTION, paid: true },
@@ -204,6 +205,126 @@ export function getDiscoveryManifest({ origin, payTo, facilitatorUrl, scrapeEnab
   }
 }
 
+export function getOpenApiDocument(origin: string, scrapeEnabled: boolean) {
+  const description = scrapeEnabled ? CHECK_DESCRIPTION + " " + SCRAPE_DESCRIPTION : CHECK_DESCRIPTION
+  const guidance = scrapeEnabled
+    ? `Use GET /check (optional query param address, defaults to Base USDC ${USDC_ADDRESS}) or POST /check (JSON body {"address":"0x..."}) to screen a Base ERC-20 token for honeypots, buy and sell taxes, and DEX liquidity (${PRICE} USDC on Base). Use GET /scrape?url=https://... or POST /scrape (JSON body {"url":"https://..."}) to render an authorized public web page as Markdown (${offers.scrape.price} USDC on Base). All paid routes use x402 v2: send an unpaid request to receive HTTP 402 with payment requirements in the PAYMENT-REQUIRED header (amounts in USDC atomic units, e.g. "10000" for $0.01), then retry the exact same request with your PAYMENT-SIGNATURE header.`
+    : `Use GET /check (optional query param address, defaults to Base USDC ${USDC_ADDRESS}) or POST /check (JSON body {"address":"0x..."}) to screen a Base ERC-20 token for honeypots, buy and sell taxes, and DEX liquidity (${PRICE} USDC on Base). All paid routes use x402 v2: send an unpaid request to receive HTTP 402 with payment requirements in the PAYMENT-REQUIRED header (amounts in USDC atomic units, e.g. "10000" for $0.01), then retry the exact same request with your PAYMENT-SIGNATURE header.`
+
+  const checkPaymentInfo = {
+    price: { mode: "fixed", currency: "USD", amount: "0.010000" },
+    protocols: [{ x402: {} }],
+  }
+  const scrapePaymentInfo = {
+    price: { mode: "fixed", currency: "USD", amount: "0.020000" },
+    protocols: [{ x402: {} }],
+  }
+
+  const paths: Record<string, Record<string, unknown>> = {
+    "/check": {
+      get: {
+        operationId: "checkTokenGet",
+        summary: "Check Base token risk (GET)",
+        description: CHECK_DESCRIPTION + " Bare GET without a query checks Base USDC.",
+        tags: ["Token Risk"],
+        "x-payment-info": checkPaymentInfo,
+        parameters: [
+          {
+            name: "address",
+            in: "query",
+            required: false,
+            description: addressSchema.description,
+            schema: { ...addressSchema, default: USDC_ADDRESS },
+          },
+        ],
+        responses: {
+          "200": {
+            description: "Token risk screening report",
+            content: { "application/json": { schema: outputSchema } },
+          },
+          "402": { description: "Payment Required" },
+        },
+      },
+      post: {
+        operationId: "checkTokenPost",
+        summary: "Check Base token risk (POST)",
+        description: CHECK_DESCRIPTION,
+        tags: ["Token Risk"],
+        "x-payment-info": checkPaymentInfo,
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: inputSchema } },
+        },
+        responses: {
+          "200": {
+            description: "Token risk screening report",
+            content: { "application/json": { schema: outputSchema } },
+          },
+          "402": { description: "Payment Required" },
+        },
+      },
+    },
+  }
+
+  if (scrapeEnabled) {
+    paths["/scrape"] = {
+      get: {
+        operationId: "scrapePageGet",
+        summary: "Scrape public web page to Markdown (GET)",
+        description: SCRAPE_DESCRIPTION,
+        tags: ["Web Scraping"],
+        "x-payment-info": scrapePaymentInfo,
+        parameters: [
+          {
+            name: "url",
+            in: "query",
+            required: true,
+            description: "Authorized public HTTP(S) page URL to render as Markdown.",
+            schema: scrapeInputSchema.properties.url,
+          },
+        ],
+        responses: {
+          "200": {
+            description: "Rendered Markdown content and metadata",
+            content: { "application/json": { schema: scrapeOutputSchema } },
+          },
+          "402": { description: "Payment Required" },
+        },
+      },
+      post: {
+        operationId: "scrapePagePost",
+        summary: "Scrape public web page to Markdown (POST)",
+        description: SCRAPE_DESCRIPTION,
+        tags: ["Web Scraping"],
+        "x-payment-info": scrapePaymentInfo,
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: scrapeInputSchema } },
+        },
+        responses: {
+          "200": {
+            description: "Rendered Markdown content and metadata",
+            content: { "application/json": { schema: scrapeOutputSchema } },
+          },
+          "402": { description: "Payment Required" },
+        },
+      },
+    }
+  }
+
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: SERVICE_NAME,
+      version: SERVICE_VERSION,
+      description,
+      "x-guidance": guidance,
+    },
+    servers: [{ url: origin }],
+    paths,
+  }
+}
+
 export function getLlmsTxt(origin: string, scrapeEnabled: boolean) {
   const checkUrl = new URL("/check", origin)
   const getExample = new URL(checkUrl)
@@ -234,6 +355,7 @@ ${scrapeEnabled
 ## Machine-readable docs
 
 - [x402 service manifest](${new URL("/.well-known/x402.json", origin).href}) — payment terms and request/response schemas.
+- [OpenAPI 3.1 spec](${new URL("/openapi.json", origin).href}) — machine-readable API contract for x402scan discovery.
 - [Service status](${new URL("/health", origin).href}) — service version, network, and supported endpoints.
 `
 }

@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { isAddress, zeroAddress } from "viem";
 import type { Address } from "viem";
-import { getDiscoveryManifest, getHealth, getLlmsTxt, USDC_ADDRESS } from "./discovery";
+import { getDiscoveryManifest, getHealth, getLlmsTxt, getOpenApiDocument, USDC_ADDRESS } from "./discovery";
 import {
   createQuote, encodeReceipt, PaymentConfigError, paymentRequired, readPayment, readPaymentConfig, verifyAndSettle,
 } from "./payment";
@@ -46,6 +46,11 @@ app.on("GET", ["/", "/.well-known/x402.json", "/.well-known/x402"], c => {
   return c.json(getDiscoveryManifest({
     origin: discoveryOrigin(c.req.url), ...config, scrapeEnabled: Boolean(getScraperConfig(c.env)),
   }));
+});
+
+app.get("/openapi.json", c => {
+  readPaymentConfig(c.env);
+  return c.json(getOpenApiDocument(discoveryOrigin(c.req.url), Boolean(getScraperConfig(c.env))));
 });
 
 app.get("/llms.txt", c => c.text(getLlmsTxt(discoveryOrigin(c.req.url), Boolean(getScraperConfig(c.env)))));
