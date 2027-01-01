@@ -26,7 +26,8 @@ const events = parseAbi([
 ]);
 
 function localKey() {
-  // Read only this file and variable. An unrelated shell wallet must never be charged.
+  // An explicitly supplied test wallet always takes precedence, even if invalid.
+  if (process.env.TEST_BUYER_PRIVATE_KEY !== undefined) return process.env.TEST_BUYER_PRIVATE_KEY.trim();
   return parseEnv(readFileSync(new URL("../.env", import.meta.url), "utf8")).TEST_BUYER_PRIVATE_KEY?.trim();
 }
 
@@ -94,7 +95,7 @@ export async function runScrapePayment({
     if (!/^[a-fA-F0-9]{64}$/.test(key ?? "")) throw new Error();
     account = privateKeyToAccount("0x" + key);
   } catch {
-    throw new PaymentError("请在项目 .env 中填写专用买方 TEST_BUYER_PRIVATE_KEY。未提交付款。");
+    throw new PaymentError("请在当前终端设置有效的专用买方 TEST_BUYER_PRIVATE_KEY。未提交付款。");
   }
   if (same(account.address, recipient)) throw new PaymentError("买方不能使用收款钱包。未提交付款。");
   const client = new x402Client().register(network, new ExactEvmScheme(account));

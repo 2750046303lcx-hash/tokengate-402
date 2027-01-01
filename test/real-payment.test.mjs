@@ -7,10 +7,12 @@ import { encodeAbiParameters, encodeEventTopics, parseAbi, verifyTypedData } fro
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { matchesTransfer, runPayment } from "../scripts/test-real-payment.mjs";
 import app from "../src/index.ts";
+import { offlinePaymentUses } from "./payment-uses.ts";
 
 const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const endpoint = `https://api.paygate402.xyz/check?address=${usdc}`;
 const env = {
+  PAYMENT_USES: offlinePaymentUses(),
   PAY_TO_ADDRESS: "0x2140ef918699e6C8Fe40Ac3bE05eCB274753c5F9",
   FACILITATOR_URL: "https://facilitator.test",
   BASE_RPC_URL: "https://rpc.test",

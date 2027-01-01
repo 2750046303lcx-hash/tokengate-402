@@ -10,6 +10,7 @@ import {
 } from "@x402/core/http";
 import { validateDiscoveryExtension, type DiscoveryExtension } from "@x402/extensions/bazaar";
 import app from "../src/index";
+import { offlinePaymentUses } from "./payment-uses";
 
 const asset = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const payTo = "0x2140ef918699e6C8Fe40Ac3bE05eCB274753c5F9";
@@ -18,6 +19,7 @@ const network = "eip155:8453";
 const transaction = `0x${"a".repeat(64)}`;
 const origin = "http://localhost";
 const environment = {
+  PAYMENT_USES: offlinePaymentUses(),
   PAY_TO_ADDRESS: payTo,
   FACILITATOR_URL: "https://facilitator.test",
   BASE_RPC_URL: "https://rpc.test",
@@ -38,6 +40,7 @@ interface UpstreamScenario {
 }
 
 function mockUpstreams(context: TestContext, scenario: UpstreamScenario = {}) {
+  environment.PAYMENT_USES = offlinePaymentUses();
   const calls: string[] = [];
   const fetcher: typeof fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input.toString());
@@ -429,6 +432,36 @@ test("mock POST returns Base risk data only after settlement", async context => 
   const calls = mockUpstreams(context);
   await assertRiskResult(await check("POST", await mockSignature("POST")));
   assert.deepEqual(calls, expectedRequests);
+});
+
+test("a cached success cannot deliver a second risk report with the same nonce", async context => {
+  const calls = mockUpstreams(context);
+  const signature = await mockSignature("GET");
+  await assertRiskResult(await check("GET", signature));
+  await assertNoRiskResult(await check("GET", signature), 409);
+  assert.deepEqual(calls, [...expectedRequests, "verify", "settle"]);
+});
+
+test("public docs have one canonical host, but quotes and retries stay on the requesting domain", async context => {
+  const calls = mockUpstreams(context);
+  const canonical = "https://api.paygate402.xyz";
+  const legacy = "https://tokengate-402.2750046303lcx.workers.dev";
+  for (const base of [canonical, legacy]) {
+    const manifest = await app.request(base + "/.well-known/x402.json", {}, environment);
+    assert.deepEqual((await manifest.json() as { resources: string[] }).resources, [canonical + "/check"]);
+    const guide = await app.request(base + "/llms.txt", {}, environment);
+    assert.ok((await guide.text()).includes("API base URL " + canonical));
+    const endpoint = base + "/check?address=" + asset;
+    const response = await app.request(endpoint, {}, environment);
+    const quote = decodePaymentRequiredHeader(response.headers.get("PAYMENT-REQUIRED")!);
+    assert.equal(quote.resource.url, endpoint);
+    const payload = decodePaymentSignatureHeader(await mockSignature("GET"));
+    payload.resource = quote.resource;
+    const headers = { "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(payload) };
+    const other = base === canonical ? legacy : canonical;
+    await assertNoRiskResult(await app.request(other + "/check?address=" + asset, { headers }, environment));
+  }
+  assert.deepEqual(calls, []);
 });
 
 test("mock keeps the confirmed receipt small when the facilitator returns large optional metadata", async context => {

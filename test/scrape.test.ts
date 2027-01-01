@@ -3,8 +3,10 @@ import { test, type TestContext } from "node:test";
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import { validateDiscoveryExtension, type DiscoveryExtension } from "@x402/extensions/bazaar";
 import app from "../src/index";
+import { offlinePaymentUses } from "./payment-uses";
 
 const env = {
+  PAYMENT_USES: offlinePaymentUses(),
   PAY_TO_ADDRESS: "0x2140ef918699e6C8Fe40Ac3bE05eCB274753c5F9",
   FACILITATOR_URL: "https://facilitator.test",
   BASE_RPC_URL: "https://rpc.test",
@@ -58,6 +60,7 @@ async function authorization(method: "GET" | "POST" = "POST", value = "20000") {
 function mockServices(t: TestContext, scenario: {
   dns?: "mixed" | "down"; denied?: boolean; settlement?: object; providerResponse?: Response;
 } = {}) {
+  env.PAYMENT_USES = offlinePaymentUses();
   const calls: string[] = [];
   const fetcher: typeof fetch = async (input, init) => {
     const req = new Request(input, init);
@@ -116,6 +119,31 @@ test("a disabled scraper never quotes, verifies or charges, even on a signed ret
     }
   }
   assert.deepEqual(calls, []);
+});
+
+test("concurrent cached settlements and later retries can spend only one provider call", async t => {
+  const calls = mockServices(t);
+  const signature = await authorization();
+  const responses = await Promise.all([scrape({ signature }), scrape({ signature })]);
+  assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
+  // The same nonce cannot unlock a different URL, even with another HTTP method.
+  const replay = await scrape({ method: "GET", signature: await authorization("GET") });
+  assert.equal(replay.status, 409);
+  assert.equal(replay.headers.has("PAYMENT-REQUIRED"), false);
+  assert.equal(decodePaymentResponseHeader(replay.headers.get("PAYMENT-RESPONSE")!).transaction, settled.transaction);
+  assert.deepEqual(await replay.json(), { error: "payment_already_used", payment_settled: true, retry_payment: false });
+  assert.equal(calls.filter(c => c === "api.firecrawl.dev").length, 1);
+});
+
+test("claim outage after settlement keeps the receipt and blocks provider access", async t => {
+  const calls = mockServices(t);
+  env.PAYMENT_USES = { getByName() { throw new Error("offline"); } };
+  const response = await scrape({ signature: await authorization() });
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.has("PAYMENT-REQUIRED"), false);
+  assert.equal(decodePaymentResponseHeader(response.headers.get("PAYMENT-RESPONSE")!).transaction, settled.transaction);
+  assert.deepEqual(await response.json(), { error: "payment_claim_unavailable", payment_settled: true, retry_payment: false });
+  assert.deepEqual(calls.filter(c => !c.startsWith("dns:")), ["/verify", "/settle"]);
 });
 
 test("discovery lists the two-cent route only when configured", async t => {

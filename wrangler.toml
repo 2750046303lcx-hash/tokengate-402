@@ -10,6 +10,14 @@ compatibility_flags = ["nodejs_compat"]
 enabled = true
 invocation_logs = false
 
+[[durable_objects.bindings]]
+name = "PAYMENT_USES"
+class_name = "PaymentUse"
+
+[[migrations]]
+tag = "v1-payment-use"
+new_sqlite_classes = ["PaymentUse"]
+
 [vars]
 SCRAPER_PROVIDER = "firecrawl"
 PAY_TO_ADDRESS = "0x2140ef918699e6C8Fe40Ac3bE05eCB274753c5F9"

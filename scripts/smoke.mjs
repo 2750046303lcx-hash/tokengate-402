@@ -4,7 +4,9 @@ import { PaymentRequiredV2Schema } from "@x402/core/schemas";
 import { validateDiscoveryExtension } from "@x402/extensions/bazaar";
 
 const baseUrl = new URL(process.argv[2] ?? "http://127.0.0.1:8787");
-const checkUrl = new URL("/check", baseUrl).href;
+const docsBase = baseUrl.origin === "https://tokengate-402.2750046303lcx.workers.dev"
+  ? "https://api.paygate402.xyz" : baseUrl;
+const checkUrl = new URL("/check", docsBase).href;
 const manifestUrl = new URL("/.well-known/x402.json", baseUrl).href;
 const llmsUrl = new URL("/llms.txt", baseUrl).href;
 const publicWorker = baseUrl.protocol === "https:" &&
@@ -72,10 +74,10 @@ assert.equal(discovery.payment.payTo, quote.payTo);
 const scrapeUrl = new URL("/scrape", baseUrl).href;
 assert.equal(typeof status.scrape_enabled, "boolean");
 assert.equal(discovery.scrape_enabled, status.scrape_enabled);
-const resources = status.scrape_enabled ? [checkUrl, scrapeUrl] : [checkUrl];
+const resources = status.scrape_enabled ? [checkUrl, new URL("/scrape", docsBase).href] : [checkUrl];
 assert.deepEqual(discovery.resources, resources);
 assert.deepEqual(discovery.endpoints.map(endpoint => endpoint.url), resources.flatMap(url => [url, url]));
-assert.equal(discovery.docs, llmsUrl);
+assert.equal(discovery.docs, new URL("/llms.txt", docsBase).href);
 const llms = await request("/llms.txt");
 assert.equal(llms.status, 200);
 assert.equal(llms.url, llmsUrl);
@@ -86,7 +88,8 @@ if (publicWorker) {
   assert.doesNotMatch(JSON.stringify(discovery), loopbackUrl);
   assert.doesNotMatch(llmsText, loopbackUrl);
   assert.ok(llmsText.includes(checkUrl), `Missing public check URL ${checkUrl} in llms.txt`);
-  assert.ok(llmsText.includes(manifestUrl), `Missing public manifest URL ${manifestUrl} in llms.txt`);
+  assert.ok(llmsText.includes(new URL("/.well-known/x402.json", docsBase).href));
+  if (status.scrape_enabled) assert.ok(llmsText.includes(new URL("/scrape", docsBase).href));
 }
 console.log("附加检查通过  发现清单和 llms.txt 可免费读取");
 

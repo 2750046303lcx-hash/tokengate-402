@@ -13,6 +13,7 @@ import {
   NETWORK, offers, SERVICE_NAME, USDC_ADDRESS, getDiscoveryExtension,
 } from "./discovery";
 import type { ScraperEnv } from "./scrape";
+import type { PaymentUses } from "./payment-use";
 import { withDeadline } from "./http";
 
 const evmScheme = new ExactEvmScheme();
@@ -23,6 +24,7 @@ const VERIFY_TIMEOUT_MS = 30_000;
 const SETTLE_TIMEOUT_MS = 110_000;
 
 export interface Bindings extends ScraperEnv {
+  PAYMENT_USES: PaymentUses;
   PAY_TO_ADDRESS: string;
   FACILITATOR_URL: string;
   BASE_RPC_URL: string;
@@ -31,6 +33,9 @@ export interface Bindings extends ScraperEnv {
 export class PaymentConfigError extends Error {}
 
 export function readPaymentConfig(env: Bindings) {
+  if (typeof env?.PAYMENT_USES?.getByName !== "function") {
+    throw new PaymentConfigError("Missing PAYMENT_USES");
+  }
   if (!env?.PAY_TO_ADDRESS || !isAddress(env.PAY_TO_ADDRESS) || env.PAY_TO_ADDRESS === zeroAddress) {
     throw new PaymentConfigError("Invalid PAY_TO_ADDRESS");
   }

@@ -1,5 +1,8 @@
 # TokenGate-402
 
+[![TokenGate-402 MCP server](https://glama.ai/mcp/servers/2750046303lcx-hash/tokengate-402/badges/score.svg)](https://glama.ai/mcp/servers/2750046303lcx-hash/tokengate-402)
+[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/2750046303lcx-hash/tokengate-402)
+
 **Pay-per-call HTTP & MCP utilities for AI agents on Base — zero signup, zero credit card, zero monthly fee.**
 
 Two x402 v2 endpoints running at [`https://api.paygate402.xyz`](https://api.paygate402.xyz), settled in native Base USDC (`eip155:8453`):
@@ -103,7 +106,15 @@ npm run test:pay -- --dry-run          # /check ($0.01 USDC)
 npm run test:pay:scrape -- --dry-run   # /scrape ($0.02 USDC)
 ```
 
-For a **real Base mainnet charge**, copy `.env.example` to `.env` if needed. Set `TEST_BUYER_PRIVATE_KEY` in that local file to a separate test wallet's private key (64 hex digits, optional `0x` prefix). Fund it with a small amount of native Base USDC. Keep this key out of Git, Cloudflare, MCP and chat.
+For a **real Base mainnet charge**, use a separate buyer wallet with a small amount of native Base USDC. Both scripts prefer the temporary `TEST_BUYER_PRIVATE_KEY` environment variable (64 hex digits, optional `0x` prefix). Only if it is unset do they read the existing local `.env`. Keep keys out of repository files, command history, Cloudflare, MCP and chat.
+
+In PowerShell, this starts a temporary PowerShell 7 process, prompts with masked input and spends **0.03 USDC total** if both calls succeed. It stops if the first check fails.
+
+```powershell
+pwsh -NoProfile -Command '$env:TEST_BUYER_PRIVATE_KEY = Read-Host TEST_BUYER_PRIVATE_KEY -MaskInput; if ($env:TEST_BUYER_PRIVATE_KEY) { npm run test:pay && npm run test:pay:scrape }'
+```
+
+To test only one endpoint with the variable already set, choose one command below.
 
 ```bash
 npm run test:pay         # spends 0.01 USDC on /check
@@ -203,8 +214,11 @@ If the Base RPC fails after settlement, the Worker returns the available evidenc
 | --- | --- |
 | `400`, `413`, `415` | Check the address, JSON and content type. Keep the request body within 4 KiB. |
 | `402` | Read the quote and `error`. If you already submitted a payment, inspect the failure and any receipt before authorizing another payment. |
+| `409` | This authorization already unlocked one call. Retain the original receipt and do not pay again automatically. |
 | `422` | The address has no contract code on Base. **Payment has already settled.** Verify the token address before another check. |
 | `503` or lost connection | Stop automatic payment retries. If a payment was submitted, retain the original authorization and any receipt. Check the transaction with the wallet before authorizing a new payment. |
+
+After settlement, both routes share a Cloudflare Durable Object check keyed by the chain, asset, buyer and authorization nonce. Only the first claim can start upstream work, even if [PayAI returns a cached success](https://docs.payai.network/x402/facilitators/capacity-and-limits). If the claim cannot be confirmed, the Worker returns 503 with the receipt and skips upstream work. Keep the `PAYMENT_USES` binding and its data across deployments.
 
 Allow enough time for confirmation. [PayAI can wait up to 100 seconds](https://docs.payai.network/x402/facilitators/capacity-and-limits) for an on-chain outcome. The Worker allows 30 seconds for verification and 110 seconds for settlement. A client deadline of 160 seconds covers those stages, the contract lookup and the parallel risk checks.
 

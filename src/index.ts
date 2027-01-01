@@ -8,9 +8,12 @@ import {
   createQuote, encodeReceipt, PaymentConfigError, paymentRequired, readPayment, readPaymentConfig, verifyAndSettle,
 } from "./payment";
 import type { Bindings } from "./payment";
+import { claimPayment } from "./payment-use";
 import { checkTokenRisk, flagUnknownContract } from "./risk";
 import { readJson, withDeadline } from "./http";
 import { getScraperConfig, parseTarget, resolvesPublicly, scrapeMarkdown } from "./scrape";
+
+export { PaymentUse } from "./payment-use";
 
 type Scraper = NonNullable<ReturnType<typeof getScraperConfig>>;
 type Order = { route: "check"; address: Address } | { route: "scrape"; target: URL; config: Scraper };
@@ -31,14 +34,21 @@ app.get("/health", c => {
   return c.json(getHealth(Boolean(getScraperConfig(c.env))));
 });
 
+// Recommend one public base in the docs. Payment quotes still bind to the
+// original request URL, including the legacy PayAPI Market hostname.
+function discoveryOrigin(requestUrl: string) {
+  const { origin } = new URL(requestUrl);
+  return origin === "https://tokengate-402.2750046303lcx.workers.dev" ? "https://api.paygate402.xyz" : origin;
+}
+
 app.on("GET", ["/", "/.well-known/x402.json", "/.well-known/x402"], c => {
   const config = readPaymentConfig(c.env);
   return c.json(getDiscoveryManifest({
-    origin: new URL(c.req.url).origin, ...config, scrapeEnabled: Boolean(getScraperConfig(c.env)),
+    origin: discoveryOrigin(c.req.url), ...config, scrapeEnabled: Boolean(getScraperConfig(c.env)),
   }));
 });
 
-app.get("/llms.txt", c => c.text(getLlmsTxt(new URL(c.req.url).origin, Boolean(getScraperConfig(c.env)))));
+app.get("/llms.txt", c => c.text(getLlmsTxt(discoveryOrigin(c.req.url), Boolean(getScraperConfig(c.env)))));
 
 async function hasBaseContractCode(address: Address, rpcUrl: string): Promise<boolean> {
   const data = await withDeadline(5_000, async signal => {
@@ -156,6 +166,13 @@ app.on(["GET", "POST"], paidPaths, paidBodyLimit, async c => {
   if (outcome.status === "rejected") return paymentRequired(quote, outcome.code, outcome.settlement);
   if (outcome.settlement) c.header("PAYMENT-RESPONSE", encodeReceipt(outcome.settlement, requirements.amount));
   if (outcome.status === "unavailable") return c.json({ error: outcome.code, retry_payment: false }, 503);
+
+  const claim = await claimPayment(c.env.PAYMENT_USES, payment);
+  if (claim !== "claimed") {
+    c.set("paymentStage", claim);
+    return c.json({ error: claim, payment_settled: true, retry_payment: false },
+      claim === "payment_already_used" ? 409 : 503);
+  }
 
   if (order.route === "scrape") {
     try {
